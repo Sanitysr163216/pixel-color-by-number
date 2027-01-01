@@ -82,6 +82,12 @@ export class ImportScreen {
       this.updateChips();
       this.convert();
     });
+    find("#import-easy").addEventListener("click", () => {
+      this.app.settings.easyFill = !this.app.settings.easyFill;
+      this.app.saveSettings();
+      this.updateChips();
+      this.convert();
+    });
     find("#import-ai").addEventListener("click", () => this.toggleAi());
     find("#import-head").addEventListener("click", () => this.cropToHead());
     this.setupSliders();
@@ -165,6 +171,7 @@ export class ImportScreen {
       chip.classList.toggle("active", chip.dataset.style === this.style);
     }
     this.root.querySelector("#import-clean").classList.toggle("active", this.clean);
+    this.root.querySelector("#import-easy").classList.toggle("active", this.app.settings.easyFill);
     const { animeFaces } = this.app.settings;
     this.root.querySelector("#import-ai").classList.toggle("active", animeFaces);
     this.root.querySelector("#import-ai-status").hidden = !animeFaces;
@@ -185,6 +192,7 @@ export class ImportScreen {
   resetDefaults() {
     for (const [name, [, value]] of Object.entries(SLIDERS)) this.setSlider(name, value, { convert: false });
     this.clean = true;
+    this.app.settings.easyFill = true;       // setStyle 会保存设置
     if (this.cropper.image) this.cropper.reset();
     this.setStyle("smooth");
   }
@@ -324,8 +332,24 @@ export class ImportScreen {
       contrast: this.value("contrast") / 100,
       saturation: this.value("saturation") / 100,
       clean: this.clean,
+      easy: this.app.settings.easyFill,
       use_ai: this.app.settings.animeFaces && this.heads.length > 0,
       crop: this.image ? this.cropper.crop.map(Math.round) : null,
+    };
+  }
+
+  // 这次转换用的参数，和作品一起保存（见 record.js）
+  record(options) {
+    const { width, height } = this.photoSize;
+    const percent = (value) => Math.round(value * 100);
+    const [left, top, right, bottom] = options.crop || [0, 0, width, height];
+    const crop = [right - left, bottom - top];
+    return {
+      grid: options.grid_size, colors: options.color_count, style: options.style,
+      strength: percent(options.smoothness), brightness: percent(options.brightness),
+      contrast: percent(options.contrast), saturation: percent(options.saturation),
+      clean: options.clean, easy: options.easy, ai: options.use_ai, blur: false,
+      crop: crop[0] === width && crop[1] === height ? null : crop, photo: [width, height],
     };
   }
 
@@ -348,6 +372,7 @@ export class ImportScreen {
         const picture = await this.converter.call("convert", options);
         if (photoId !== this.photoId || this.again) continue;
         picture.crop = options.crop;
+        picture.record = this.record(options);
         picture.adjusted = [options.brightness, options.contrast, options.saturation].some((value) => value !== 1);
         this.showPicture(picture);
         this.recommendTimer = setTimeout(() => this.recommend(photoId), RECOMMEND_DELAY);
@@ -362,7 +387,7 @@ export class ImportScreen {
 
   // 推荐的颜色数：颜色数以外的选项变了才重新算
   async recommend(photoId) {
-    const { color_count: _count, clean: _clean, ...options } = this.convertOptions();
+    const { color_count: _count, clean: _clean, easy: _easy, ...options } = this.convertOptions();
     options.max_colors = this.app.settings.colorLimit;
     const key = JSON.stringify([photoId, options]);
     if (key === this.recommendKey) return;
@@ -425,6 +450,7 @@ export class ImportScreen {
     const name = this.root.querySelector("#import-name").value.trim() || tr("import_photo");
     const { width, height, palette, numbers } = this.picture;
     const project = newProject({ width, height, palette, numbers }, name, "import");
+    project.import = this.picture.record;
     await saveProject(project);
     this.photoSize = null;
     this.app.openProject(project);

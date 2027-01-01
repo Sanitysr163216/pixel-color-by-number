@@ -36,8 +36,11 @@ class Computer:
     def run(self, **options):
         return self.sync.run(**options)
 
-    def add(self, name, source="import"):
-        return self.store.create(PICTURE, name, source)["id"]
+    def add(self, name, source="import", record=None):
+        return self.store.create(PICTURE, name, source, record)["id"]
+
+    def records(self):
+        return {meta["name"]: meta.get("import") for meta in self.store.list()}
 
     def _meta(self, name):
         return next(meta for meta in self.store.list() if meta["name"] == name)
@@ -79,13 +82,16 @@ class Phone:
     def run(self):
         return self._call("sync")
 
-    def add(self, name, source="import"):
+    def add(self, name, source="import", record=None):
         self.count += 1
         now = time.time() * 1000
         self._call("add", json.dumps({
             "id": f"web{self.count}", "name": name, "source": source, "created": now, "updated": now,
             "picture": {**PICTURE.to_dict(), "height": 2}, "progress": {"painted": [0] * 6, "history": [], "redo": []},
-            "completed": False, "ratio": 0}))
+            "completed": False, "ratio": 0, **({"import": record} if record else {})}))
+
+    def records(self):
+        return {work["name"]: work.get("import") for work in self._call("list")["projects"]}
 
     def paint(self, name, cells):
         time.sleep(0.01)
@@ -287,3 +293,22 @@ def test_history_and_state_file(github, tmp_path):
     assert TOKEN not in str(github.files)
     computer.sync.disconnect()
     assert TOKEN not in (tmp_path / "sync.json").read_text() and len(computer.works()) == 1
+
+
+def test_import_settings_travel(devices, github):
+    """导入参数跟着作品同步；旧版本的设备传来的没有参数时，留着本机的。"""
+    record = {"grid": 96, "colors": 24, "style": "clear", "strength": 50, "brightness": 110, "contrast": 100,
+              "saturation": 120, "clean": True, "easy": True, "ai": False, "blur": False,
+              "crop": None, "photo": [568, 1024]}
+    first, second = devices
+    first.add("a", record=record)
+    second.add("b", record=record)
+    first.run(), second.run(), first.run()
+    assert first.records() == second.records() == {"a": record, "b": record}
+
+    store = first.store
+    project_id = next(meta["id"] for meta in store.list() if meta["name"] == "a")
+    work = store.export_work(project_id)
+    work.pop("import")
+    store.import_work(project_id, work)
+    assert first.records()["a"] == record

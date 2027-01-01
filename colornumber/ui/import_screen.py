@@ -249,6 +249,10 @@ Builder.load_string("""
                     text: app.tr("clean_stray", app.lang)
                     state: "down"
                     on_state: root.schedule_preview()
+                Chip:
+                    id: easy
+                    text: app.tr("easy_fill", app.lang)
+                    on_state: root.on_easy_toggle()
                 # AI 按钮只在能用 AI 识别时显示（不能用时宽度为 0，看不见）
                 Chip:
                     id: ai
@@ -665,6 +669,7 @@ class ImportScreen(Screen):
     def on_pre_enter(self, *_):
         settings = App.get_running_app().settings
         self.ids.ai.state = "down" if (settings.ai_assist and self.ai_available) else "normal"
+        self.ids.easy.state = "down" if settings.easy_fill else "normal"
         style = settings.convert_style if settings.convert_style in converter.STYLES else converter.DEFAULT_STYLE
         self.ids[f"style_{style}"].state = "down"
         self.set_style(style)
@@ -764,6 +769,7 @@ class ImportScreen(Screen):
                               (ids.color_count, converter.DEFAULT_COLOR_COUNT), (ids.strength, 50)):
             slider.value = value
         ids.clean.state = "down"
+        ids.easy.state = "normal"
         ids.blur_background.state = "normal"
         ids.compare.state = "normal"
         ids.ai.state = "down" if self.ai_available else "normal"
@@ -776,6 +782,23 @@ class ImportScreen(Screen):
         heads = vision.head_crops(self.analysis.boxes, *self.work_image.size)
         self.ids.crop.crop = list(heads[self._next_head % len(heads)])
         self._next_head += 1
+
+    def on_easy_toggle(self):
+        App.get_running_app().update_setting("easy_fill", self.ids.easy.state == "down")
+        self.schedule_preview()
+
+    def _record(self):
+        """现在的参数，和作品一起保存（见 core/import_record.py）。"""
+        ids, size = self.ids, self.work_image.size
+        left, top, right, bottom = (round(value) for value in ids.crop.crop)
+        crop = [right - left, bottom - top]
+        ai = self.analysis is not None and ids.ai.state == "down"
+        return {"grid": int(ids.grid_size.value), "colors": int(ids.color_count.value), "style": self.style,
+                "strength": round(ids.strength.value), "brightness": round(ids.brightness.value * 100),
+                "contrast": round(ids.contrast.value * 100), "saturation": round(ids.saturation.value * 100),
+                "clean": ids.clean.state == "down", "easy": ids.easy.state == "down", "ai": ai,
+                "blur": self._options().get("simplify_background", False),
+                "crop": None if crop == list(size) else crop, "photo": list(size)}
 
     def on_ai_toggle(self):
         App.get_running_app().update_setting("ai_assist", self.ids.ai.state == "down")
@@ -796,6 +819,7 @@ class ImportScreen(Screen):
             "contrast": ids.contrast.value,
             "saturation": ids.saturation.value,
             "clean": ids.clean.state == "down",
+            "easy": ids.easy.state == "down",
             "crop": tuple(round(value) for value in ids.crop.crop),
             "style": self.style,
             "detail": ids.strength.value / 100,
@@ -823,7 +847,7 @@ class ImportScreen(Screen):
         self._busy = True
         image, options, photo_id = self.work_image, self._options(), self._photo_id
         recommend_options = {key: value for key, value in options.items()
-                             if key not in ("color_count", "clean")}
+                             if key not in ("color_count", "clean", "easy")}
         key = (photo_id,) + tuple(sorted((k, id(v) if hasattr(v, "shape") else v)
                                          for k, v in recommend_options.items()))
         need_recommendation = key != self._recommend_key
@@ -886,7 +910,7 @@ class ImportScreen(Screen):
             return
         self._starting = True
         app = App.get_running_app()
-        image, options = self.work_image, self._options()
+        image, options, record = self.work_image, self._options(), self._record()
         name = self.ids.name.text.strip() or tr("import_photo")
         waiting = Dialog(tr("creating_picture"), [])
         waiting.open()
@@ -896,7 +920,7 @@ class ImportScreen(Screen):
             Clock.schedule_once(lambda _dt: done(picture))
 
         def done(picture):
-            meta = app.store.create(picture, name, "import")
+            meta = app.store.create(picture, name, "import", record)
             waiting.dismiss()
             self._starting = False
             app.open_project(meta["id"])

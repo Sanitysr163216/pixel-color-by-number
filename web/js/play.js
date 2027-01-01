@@ -8,7 +8,7 @@ import { Game } from "./game.js";
 import { tr } from "./i18n.js";
 import * as sound from "./sound.js";
 import { saveProject } from "./store.js";
-import { button, confirmDialog, dialog, el, longPress } from "./ui.js";
+import { button, confirmDialog, dialog, el, longPress, toast } from "./ui.js";
 
 const SAVE_DELAY = 1000;        // 停笔 1 秒后自动保存
 const BRUSH_SIZES = [1, 3, 5];
@@ -31,6 +31,7 @@ export class PlayScreen {
         this.select(number);
         this.setTool("brush");
       },
+      nothingPainted: (zoomedOut) => this.explainNothing(zoomedOut),
     });
     this.buildToolbar();
     root.querySelector("#play-back").addEventListener("click", () => this.goBack());
@@ -219,6 +220,14 @@ export class PlayScreen {
     }
   }
 
+  // 画了一笔却一格都没填上：说明原因，免得以为坏了（几秒内只说一次）
+  explainNothing(zoomedOut) {
+    const done = this.game.isComplete();
+    if ((!done && !zoomedOut) || Date.now() - (this.explained || 0) < 4000) return;
+    this.explained = Date.now();
+    toast(done ? tr("web_already_complete") : tr("web_nothing_here", { number: this.board.selected }));
+  }
+
   // ---------------------------------------------------------------- 按钮
 
   apply(changed) {
@@ -293,7 +302,13 @@ export class PlayScreen {
     sound.complete();
     this.board.fit();
     confetti(this.root.querySelector(".board-box"));
-    this.board.playReplay(this.game.replayFrames(90), 2800, () => setTimeout(() => this.showCompletion(), 300));
+    this.replay();
+  }
+
+  // 回放填色过程，然后弹出完成菜单。在画布上连点两下可以跳过
+  replay() {
+    toast(tr("skip_replay"));
+    this.board.playReplay(this.game.replayFrames(90), 2800, () => setTimeout(() => this.showCompletion(), 400));
   }
 
   showCompletion() {
@@ -302,7 +317,7 @@ export class PlayScreen {
       title: tr("picture_complete"),
       buttons: [
         ...exportButtons(this.game.picture, this.game.toJSON(), this.app.projectName(this.project)),
-        { label: tr("replay"), action: () => this.board.playReplay(this.game.replayFrames(90), 2800, () => this.showCompletion()) },
+        { label: tr("replay"), action: () => this.replay() },
         { label: tr("back_to_gallery"), action: () => this.goBack() },
         { label: tr("keep_looking") },
       ],

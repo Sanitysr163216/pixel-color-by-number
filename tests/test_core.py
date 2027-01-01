@@ -594,3 +594,70 @@ def test_anime_models_find_a_face():
     assert len(faces) == 1
     assert anime.overlap(faces[0].box, (199, 39, 263, 104)) > 0.7
     assert len(faces[0].features) == 6
+
+
+def test_easy_fill_removes_fragments_and_lookalike_colors():
+    rng = np.random.default_rng(3)
+    small = rng.integers(0, 40, (128, 128, 3)) + np.linspace(40, 200, 128)[None, :, None]
+    image = Image.fromarray(small.astype(np.uint8)).resize((512, 512), Image.Resampling.NEAREST)
+    options = {"grid_size": 128, "color_count": 30, "style": "clear", "detail": 1.0}
+
+    def smallest_and_count(picture):
+        sizes = np.bincount(converter._regions(np.array(picture.numbers)).ravel())
+        return sizes[sizes > 0].min(), (sizes > 0).sum()
+
+    plain, easy = converter.convert(image, **options), converter.convert(image, easy=True, **options)
+    assert smallest_and_count(easy)[1] < smallest_and_count(plain)[1] / 2
+    assert (easy.width, easy.height) == (plain.width, plain.height)
+
+    # 每一块连着的同色格子值相同，不相连的不同
+    labels = np.array([[0, 0, 1], [1, 0, 1], [1, 1, 0]])
+    assert converter._regions(labels).tolist() == [[0, 0, 2], [3, 0, 2], [3, 3, 8]]
+
+    # 很像的颜色合并，留下用得多的那种；差别大的不动
+    centers = np.array([[90.0, 0, 0], [86, 0, 0], [10, 0, 0]])
+    assert converter._merge_similar(np.array([[0, 0, 0, 1, 2]]), centers, 7).tolist() == [[0, 0, 0, 0, 2]]
+
+    # 碎块并进最接近的颜色；显眼的小块够大就保留，AI 找到的脸里也多保留
+    centers = np.array([[90.0, 0, 0], [80, 0, 0], [10, 0, 0]])
+    labels = np.zeros((20, 20), dtype=int)
+    labels[2, 2:5] = 1                  # 3 格，不显眼
+    labels[10, 2:5] = 2                 # 3 格，很显眼
+    labels[15, 15] = 2                  # 1 格
+    face = np.zeros((20, 20), dtype=bool)
+    merged = converter._merge_small(labels, centers, 12, face)
+    assert merged[2, 3] == 0 and merged[10, 3] == 2 and merged[15, 15] == 0
+    face[:5] = True
+    assert converter._merge_small(labels, centers, 12, face)[2, 3] == 1
+
+
+RECORD = {"grid": 96, "colors": 24, "style": "smooth", "strength": 50, "brightness": 110, "contrast": 100,
+          "saturation": 120, "clean": True, "easy": True, "ai": False, "blur": False,
+          "crop": [348, 392], "photo": [568, 1024]}
+
+
+def test_import_settings_are_kept_with_the_work(tmp_path):
+    from colornumber.core import import_record
+    from colornumber.core.i18n import tr
+    store = ProjectStore(tmp_path)
+    meta = store.create(library.load("mushroom"), "photo", "import", RECORD)
+    store.rename(meta["id"], "new name")
+    store.restart(meta["id"], "block")
+    assert store.info(meta["id"])[4] == RECORD
+    rows = dict(import_record.rows(RECORD, lambda key: tr(key, "en")))
+    assert rows["Crop"] == "348 × 392" and rows["Brightness"] == "110%" and rows["Easy fill"] == "On"
+    assert store.info(store.create(library.load("mushroom"), "old", "import")["id"])[4] is None
+    for broken in (None, [], {}, {**RECORD, "style": "x"}, {**RECORD, "grid": "96"}, {**RECORD, "colors": -1}):
+        assert import_record.check(broken) is None
+
+
+def test_phone_icon_has_no_black_border(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_web", Path(__file__).parent.parent / "packaging" / "build_web.py")
+    build_web = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_web)
+    build_web.app_icons(tmp_path)
+    for name, size in (("apple-touch-icon", 180), ("icon-192", 192), ("icon-512", 512)):
+        with Image.open(tmp_path / f"{name}.png") as icon:
+            assert icon.mode == "RGB" and icon.size == (size, size)      # 没有透明的部分
+            assert min(icon.getpixel((0, 0))) > 150

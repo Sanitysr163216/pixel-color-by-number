@@ -110,6 +110,50 @@ def crop_to_head():
     assert list(importer.ids.crop.crop) != full, "crop to head did nothing"
 
 
+def start_easy():
+    """打开"好填"，用现在的裁剪开始填色。"""
+    importer = screen("import")
+    importer.ids.easy.state = "down"
+    importer.start()
+
+
+def finish_and_skip():
+    """填满整张图，完成动画播放时在画布上连点两下跳过。"""
+    game_screen = screen("game")
+    canvas, game = game_screen.canvas_widget, game_screen.game
+    game.begin_stroke()
+    for number in game.cells_by_number:
+        game.fill_number(number)
+    game.end_stroke()
+    game_screen.celebrate()
+    assert canvas.locked and game_screen.replaying, "the replay did not start"
+
+
+def skip_replay():
+    canvas = screen("game").canvas_widget
+    assert canvas.locked, "the replay ended too early to test skipping"
+    for _ in range(2):
+        touch = UnitTestTouch(canvas.center_x, canvas.center_y)
+        touch.touch_down()
+        touch.touch_up()
+
+
+def check_skipped():
+    game_screen = screen("game")
+    print("SKIP replay stopped:", not game_screen.canvas_widget.locked, flush=True)
+    assert not game_screen.canvas_widget.locked and not game_screen.replaying, "double tap did not skip the replay"
+
+
+def show_properties():
+    game_screen = screen("game")
+    meta = game_screen.meta
+    game_screen.go_back()
+    record = app.store.info(meta["id"])[4]
+    print("RECORD", record, flush=True)
+    assert record and record["easy"] and record["crop"], "import settings were not saved"
+    screen("home")._show_properties(meta)
+
+
 def check_window_on_screen():
     """Windows：窗口要完整地在屏幕里，画面要铺满整个窗口（屏幕缩放 125%、150% 时也一样）。"""
     from kivy.metrics import Metrics
@@ -197,7 +241,15 @@ STEPS = [
     (0.3, "portrait", open_portrait),
     (5.0, "crop to head", crop_to_head),
     (3.0, "crop shot", lambda: shot("06_import_head")),
-    (0.3, "leave import", app.leave_import),
+    (0.1, "start easy", start_easy),
+    (2.5, "finish", finish_and_skip),
+    (0.5, "replay shot", lambda: shot("06_replay")),
+    (0.1, "skip", skip_replay),
+    (0.3, "skipped", check_skipped),
+    (0.6, "close completion", close_dialogs),
+    (0.3, "properties", show_properties),
+    (0.5, "properties shot", lambda: shot("06_properties")),
+    (0.2, "close properties", close_dialogs),
     (0.3, "online", app.show_online),
     (10.0, "online check", check_online),
     (0.2, "online shot", lambda: shot("07_online")),

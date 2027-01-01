@@ -17,6 +17,7 @@ import time
 import uuid
 from pathlib import Path
 
+from colornumber.core import import_record
 from colornumber.core.game import Game
 from colornumber.core.picture import Picture
 from colornumber.core.render import render_state
@@ -48,10 +49,11 @@ class ProjectStore:
     def _folder(self, project_id):
         return self.root / project_id
 
-    def create(self, picture, name, source):
+    def create(self, picture, name, source, record=None):
         """
         新建一个作品，返回它的 meta 字典。
         source 记录图从哪里来：内置图库是 "library:<名字>"，导入的照片是 "import"。
+        record 是导入照片时用的参数（见 import_record.py），以后可以在"属性"里查看。
         """
         project_id = uuid.uuid4().hex[:12]
         folder = self._folder(project_id)
@@ -59,6 +61,8 @@ class ProjectStore:
         now = time.time()
         meta = {"id": project_id, "name": name, "source": source,
                 "created": now, "updated": now, "completed": False, "progress": 0.0}
+        if record:
+            meta["import"] = record
         _write_json(folder / "picture.json", picture.to_dict())
         game = Game(picture)
         self.save(meta, game)
@@ -157,11 +161,24 @@ class ProjectStore:
             picture = _read_json(folder / "picture.json")
             progress = _read_json(folder / "progress.json")
         picture["height"] = len(picture["numbers"]) // picture["width"]
-        return {"format": 1, "id": project_id, "name": meta["name"], "source": meta["source"],
+        work = {"format": 1, "id": project_id, "name": meta["name"], "source": meta["source"],
                 "created": meta["created"] * 1000, "updated": meta["updated"] * 1000,
                 "picture": picture,
                 "progress": {name: progress.get(name) or [] for name in ("painted", "history", "redo")},
                 "seen": meta["updated"]}
+        if meta.get("import"):
+            work["import"] = meta["import"]
+        return work
+
+    def info(self, project_id):
+        """"属性"里显示的内容：(meta, 宽, 高, 颜色数, 导入参数或 None)。"""
+        folder = self._folder(project_id)
+        with self.lock:
+            meta = _read_json(folder / "meta.json")
+            picture = _read_json(folder / "picture.json")
+        width = picture["width"]
+        return (meta, width, len(picture["numbers"]) // width, len(picture["palette"]),
+                import_record.check(meta.get("import")))
 
     def import_work(self, project_id, work):
         """用同步来的内容新建或替换一个作品，返回它的修改时间。"""
@@ -171,6 +188,11 @@ class ProjectStore:
         meta = {"id": project_id, "name": work["name"], "source": work["source"],
                 "created": work["created"] / 1000, "updated": work["updated"] / 1000}
         with self.lock:
+            record = work.get("import")
+            if not record and (folder / "meta.json").exists():
+                record = _read_json(folder / "meta.json").get("import")    # 旧版本的设备传来的没有参数：留着本机的
+            if record:
+                meta["import"] = record
             folder.mkdir(exist_ok=True)
             _write_json(folder / "picture.json", picture.to_dict())
             self._write_progress(folder, meta, game)

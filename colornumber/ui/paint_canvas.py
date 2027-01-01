@@ -34,6 +34,7 @@ FADE_START = 7.0        # 每格小于 7 像素：纯灰色轮廓
 FADE_END = 18.0         # 每格大于 18 像素：白底
 NUMBER_START = 13.0     # 每格大于 13 像素开始出现数字
 NUMBER_FULL = 22.0      # 每格大于 22 像素数字完全显示
+SKIP_TAP_TIME = 0.5     # 回放时，两次点击间隔不超过这么多秒算"连点"
 MAX_SCALE = 90.0        # 最多放大到每格 90 像素
 MAX_NUMBER_CELLS = 9000  # 屏幕上格子太多时不画数字（太小也看不清）
 OVERLAY_MARGIN = 0.35   # 数字层在屏幕外多画一圈（屏幕大小的 35%），移动时不用马上重画
@@ -586,6 +587,13 @@ class PaintCanvas(StencilView):
     # ------------------------------------------------------------------
 
     def on_touch_down(self, touch):
+        if self._replaying and self.collide_point(*touch.pos):
+            # 回放时连点两下：跳过
+            if not touch.is_mouse_scrolling:
+                if touch.time_start - self._replay_tap < SKIP_TAP_TIME:
+                    self._replay_skipped = True
+                self._replay_tap = touch.time_start
+            return True
         if not self.collide_point(*touch.pos) or self.game is None or self.locked:
             return False
         if touch.is_mouse_scrolling:
@@ -701,10 +709,15 @@ class PaintCanvas(StencilView):
         self._update_view()
         per_frame = max(1, math.ceil(len(changes) / (duration * 60)))
         state = {"next": 0}
+        self._replay_tap = 0
+        self._replay_skipped = False
 
         def step(_dt):
             start = state["next"]
-            end = min(len(changes), start + per_frame)
+            # 跳过时不用一格格写：下面结束时会整张重画
+            end = len(changes) if self._replay_skipped else min(len(changes), start + per_frame)
+            if self._replay_skipped:
+                start = end
             for idx, _old, new in changes[start:end]:
                 self.display[idx] = new
                 self._write_cell(idx)

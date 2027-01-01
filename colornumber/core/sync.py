@@ -26,6 +26,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from colornumber.core import import_record
 from colornumber.core.online import _ssl_context
 
 API = "https://api.github.com"
@@ -177,6 +178,9 @@ def unpack(data):
             progress[name] = strokes if fits else []     # 撤销记录坏了就不要了，作品本身还能用
         work["updated"] = float(work["updated"])
         work["created"] = float(work["created"])
+        record = import_record.check(work.pop("import", None))
+        if record:
+            work["import"] = record
         return work
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
         return None

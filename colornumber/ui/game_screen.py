@@ -213,6 +213,23 @@ Builder.load_string("""
                     id: confetti
                     pos: self.parent.pos
                     size: self.parent.size
+                # 回放时提示可以跳过
+                Label:
+                    text: app.tr("skip_replay", app.lang)
+                    opacity: 1 if root.replaying else 0
+                    font_size: "14sp"
+                    color: 1, 1, 1, 1
+                    size_hint: None, None
+                    size: self.texture_size[0] + dp(28), dp(32)
+                    center_x: self.parent.center_x
+                    y: self.parent.y + dp(14)
+                    canvas.before:
+                        Color:
+                            rgba: 0.15, 0.15, 0.2, 0.75
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(16)]
 
         # 下面：颜色栏
         ScrollView:
@@ -287,6 +304,7 @@ class GameScreen(Screen):
     complete = BooleanProperty(False)     # 已完成时"提示"按钮变成"完成菜单"
     tool = StringProperty("brush")        # 当前工具：brush、wand 或 move
     can_undo = BooleanProperty(False)     # 有没有可以撤销的笔画
+    replaying = BooleanProperty(False)    # 正在回放填色过程（显示"连点两下跳过"）
     can_redo = BooleanProperty(False)     # 有没有撤销掉、可以重画回来的笔画
 
     def __init__(self, **kwargs):
@@ -538,12 +556,16 @@ class GameScreen(Screen):
         self.save()
         app.sounds.play("complete")
         self.ids.confetti.burst()
-        self.canvas_widget.play_replay(3.0, on_done=lambda: Clock.schedule_once(
-            lambda _dt: self.show_completion(), 0.4))
+        self.replay()
 
     def replay(self):
-        self.canvas_widget.play_replay(3.0, on_done=lambda: Clock.schedule_once(
-            lambda _dt: self.show_completion(), 0.4))
+        """回放填色过程，然后弹出完成菜单。在画布上连点两下可以跳过。"""
+        def done():
+            self.replaying = False
+            Clock.schedule_once(lambda _dt: self.show_completion(), 0.4)
+
+        self.replaying = True
+        self.canvas_widget.play_replay(3.0, on_done=done)
 
     def show_completion(self):
         if self.game is None or self.app.screens.current != "game":

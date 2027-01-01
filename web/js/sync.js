@@ -3,6 +3,8 @@
 //
 // 不直接用界面和 IndexedDB：存档由外面传进来（见 app.js），所以也能在 Node 里测试。
 
+import { checkRecord } from "./record.js";
+
 const API = "https://api.github.com";
 const REPO = "color-number-sync";
 const FOLDER = "works";
@@ -149,6 +151,9 @@ async function unpack(data) {
       && numbers.every(between(1, palette.length)) && progress.painted.every(between(0, palette.length));
     if (!good) return null;
     picture.height = size / width;
+    const record = checkRecord(work.import);
+    delete work.import;
+    if (record) work.import = record;
     for (const name of ["history", "redo"]) {
       const strokes = progress[name] || [];
       const fits = strokes.every((stroke) => stroke.length % 3 === 0
@@ -380,7 +385,11 @@ export class Sync {
   // 把仓库里的作品写进本机。seen 和现在的修改时间不同，说明刚被改过，就不写
   async write({ works }, key, sha, work, id, seen) {
     if (seen !== null && (await this.store.get(id))?.updated !== seen) return false;
-    await this.store.put(importWork(work, id));
+    const project = importWork(work, id);
+    // 旧版本的设备传来的没有导入参数：留着本机的
+    const old = project.import ? null : await this.store.get(id);
+    if (old?.import) project.import = old.import;
+    await this.store.put(project);
     works[key] = { sha, updated: work.updated, print: await fingerprint(work), local: id, seen: work.updated };
     return true;
   }
@@ -395,16 +404,17 @@ function nextTime(entry, updated, other = 0) {
   return Math.max(updated, other + 1, entry ? entry.updated + 1 : 0);
 }
 
-function exportWork({ name, source, created, updated, picture, progress }) {
+function exportWork({ name, source, created, updated, picture, progress, import: record }) {
   const { width, height, palette, numbers } = picture;
   return {
     format: 1, name, source, created, updated,
     picture: { width, height, palette, numbers },
     progress: { painted: progress.painted, history: progress.history || [], redo: progress.redo || [] },
+    ...(record ? { import: record } : {}),
   };
 }
 
-function importWork({ name, source, created, updated, picture, progress }, id) {
+function importWork({ name, source, created, updated, picture, progress, import: record }, id) {
   const { width, height, palette, numbers } = picture;
   const right = numbers.reduce((count, answer, i) => count + (progress.painted[i] === answer ? 1 : 0), 0);
   return {
@@ -412,5 +422,6 @@ function importWork({ name, source, created, updated, picture, progress }, id) {
     picture: { width, height, palette, numbers },
     progress: { painted: progress.painted, history: progress.history, redo: progress.redo },
     completed: right === numbers.length, ratio: right / numbers.length,
+    ...(record ? { import: record } : {}),
   };
 }

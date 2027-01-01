@@ -10,11 +10,13 @@ import { cellsOnLine, greyOf } from "./game.js";
 
 const FADE_START = 11;      // 每格大于这么多 CSS 像素时，开始从灰色轮廓变成白格子和数字
 const FADE_END = 18;
+const SKIP_TAP_TIME = 500; // 回放时，两次点击间隔不超过这么多毫秒算"连点"
 const MAX_SCALE = 72;
+const FINGER = 12;          // 缩得很小时，手指周围这么多 CSS 像素以内、编号正确的格子都会填上
 const HIGHLIGHT = "rgba(77, 133, 242, 0.30)";   // 当前编号的格子
 
 export class Board {
-  // callbacks: {cellsChanged(changed), strokeEnded(), picked(number)}
+  // callbacks: {cellsChanged(changed), strokeEnded(), picked(number), nothingPainted(zoomedOut)}
   constructor(canvas, callbacks) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
@@ -49,6 +51,8 @@ export class Board {
 
   load(game) {
     this.game = game;
+    this.pointers.clear();
+    this.mode = null;
     this.layer.width = this.mask.width = game.width;
     this.layer.height = this.mask.height = game.height;
     this.layerData = this.layer.getContext("2d").createImageData(game.width, game.height);
@@ -321,12 +325,25 @@ export class Board {
   }
 
   pointerDown(event) {
+    if (this.replay) {                        // 回放时连点两下：跳过
+      event.preventDefault();
+      if (event.timeStamp - this.replay.lastTap < SKIP_TAP_TIME) this.replay.skipped = true;
+      this.replay.lastTap = event.timeStamp;
+      return;
+    }
     if (!this.game || this.locked) return;
     event.preventDefault();
     try {
       this.canvas.setPointerCapture(event.pointerId);   // 手指滑出画布也继续收到移动
     } catch {
       // 有的浏览器不支持某些指针，没关系
+    }
+    // 这是屏幕上唯一的手指，却还记着别的手指：手机漏报了"抬起"。
+    // 不清掉的话，以后每次触摸都会被当成双指缩放，再也填不了色
+    if (event.isPrimary && this.pointers.size) {
+      if (this.mode === "paint") this.finishStroke();
+      this.pointers.clear();
+      this.mode = null;
     }
     this.pointers.set(event.pointerId, this.point(event));
     if (this.pointers.size === 2) {
@@ -347,6 +364,7 @@ export class Board {
       this.mode = "picker";
     } else {
       this.mode = "paint";
+      this.touch = event.pointerType === "touch";
       this.game.beginStroke();
       this.strokeChanged = false;
       this.lastCell = null;
@@ -380,7 +398,9 @@ export class Board {
       return;
     }
     if (this.mode === "paint") {
+      const nothing = !this.strokeChanged && !cancelled;
       this.finishStroke();
+      if (nothing) this.callbacks.nothingPainted(this.scale < FADE_START);
     } else if (this.mode === "wand" && !this.moved && !cancelled) {
       const cell = this.cellAt(...this.point(event));
       if (cell) {
@@ -407,7 +427,7 @@ export class Board {
     const cells = this.lastCell ? cellsOnLine(...this.lastCell, ...cell) : [cell];
     this.lastCell = cell;
     const changed = [];
-    for (const idx of this.brushCells(cells)) {
+    for (const idx of [...this.brushCells(cells), ...this.fingerCells(cells)]) {
       if (this.game.paint(idx, this.selected)) changed.push(idx);
     }
     if (changed.length) {
@@ -425,6 +445,25 @@ export class Board {
     for (const [row, col] of cells) {
       for (let r = Math.max(0, row - radius); r <= Math.min(height - 1, row + radius); r++) {
         for (let c = Math.max(0, col - radius); c <= Math.min(width - 1, col + radius); c++) result.add(r * width + c);
+      }
+    }
+    return result;
+  }
+
+  // 大图缩得很小时，一格只有一两个像素，手指根本点不准。
+  // 所以手指附近编号正确的格子也一起填（只填对的，不会因此填错）
+  fingerCells(cells) {
+    const result = new Set();
+    if (!this.touch || this.scale >= FADE_START) return result;
+    const { width, height, answer } = this.game;
+    const radius = FINGER / this.scale;
+    const reach = Math.floor(radius);
+    for (const [row, col] of cells) {
+      for (let r = Math.max(0, row - reach); r <= Math.min(height - 1, row + reach); r++) {
+        for (let c = Math.max(0, col - reach); c <= Math.min(width - 1, col + reach); c++) {
+          const idx = r * width + c;
+          if (answer[idx] === this.selected && (r - row) ** 2 + (c - col) ** 2 <= radius * radius) result.add(idx);
+        }
       }
     }
     return result;
@@ -476,14 +515,18 @@ export class Board {
   // 完成后的回放：按填色顺序很快地重画一遍
   playReplay(frames, duration, onDone) {
     this.locked = true;
+    const replay = { lastTap: -Infinity, skipped: false };
+    this.replay = replay;
     const startTime = performance.now();
     const step = (now) => {
-      const index = Math.min(frames.length - 1, Math.floor(((now - startTime) / duration) * frames.length));
-      this.repaintAll(frames[index]);
-      if (index < frames.length - 1) {
+      // now 可能比 startTime 早一点点，所以不能小于 0
+      const index = Math.min(frames.length - 1, Math.floor((Math.max(0, now - startTime) / duration) * frames.length));
+      if (!replay.skipped) this.repaintAll(frames[index]);
+      if (index < frames.length - 1 && !replay.skipped) {
         requestAnimationFrame(step);
       } else {
         this.locked = false;
+        this.replay = null;
         this.repaintAll(this.game.painted);
         onDone();
       }

@@ -7,6 +7,7 @@ import { exportButtons } from "./exporting.js";
 import { Music } from "./music.js";
 import { searchArt, TOPICS } from "./online.js";
 import { PlayScreen } from "./play.js";
+import { checkRecord, recordRows } from "./record.js";
 import * as sound from "./sound.js";
 import {
   askToKeepData, deleteProject, findBySource, getProject, listProjects, loadSettings, newProject,
@@ -407,6 +408,7 @@ class App {
     }
     buttons.push(
       { label: tr("rename"), action: () => this.rename(project) },
+      { label: tr("properties"), action: () => this.showProperties(project) },
       { label: tr("restart"), action: () => confirmDialog(tr("confirm_restart", { name }), tr("restart"), () => this.restart(project)) },
       this.hideButton(`project:${project.id}`),
       {
@@ -416,6 +418,23 @@ class App {
       { label: tr("cancel") },
     );
     dialog({ title: name, buttons });
+  }
+
+  // 作品的大小、创建时间，和导入照片时用的参数
+  showProperties(project) {
+    const { width, height, palette } = project.picture;
+    const record = checkRecord(project.import);
+    const created = new Date(project.created).toLocaleString(getLanguage() === "zh" ? "zh-CN" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+    const rows = [
+      [tr("info_size"), tr("info_size_value", { width, height, colors: palette.length })],
+      [tr("info_created"), created],
+      ...(record ? recordRows(record, tr) : []),
+    ];
+    const table = el("dl", { class: "properties" }, rows.flatMap(([name, value]) => [el("dt", { text: name }), el("dd", { text: value })]));
+    dialog({
+      title: tr("properties"), text: record ? "" : tr("info_no_record"), content: table,
+      buttons: [{ label: tr("ok"), kind: "primary" }],
+    });
   }
 
   rename(project) {

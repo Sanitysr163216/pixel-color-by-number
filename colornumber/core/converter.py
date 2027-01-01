@@ -16,6 +16,8 @@
    如果和邻居颜色差别不大才合并，差别大的（比如眼睛里的高光）保留
 6. 重新编号：用得最多的颜色是 1 号
 
+7. "好填"打开时（easy 参数），第 6 步之前再合并很像的颜色、把碎块并进旁边的色块
+
 另外提供 recommend_color_count()：为当前图片推荐一个颜色数。
 
 一共有三种风格（style 参数）：
@@ -55,6 +57,7 @@ MERGE_DELTA_E = 4.0         # 差别小于这个的两种颜色会合并
 SIMILAR_DELTA_E = 10.0      # 差别小于这个的两种颜色算"很接近"
 FEATURE_DELTA_E = 30.0      # 平滑时，和周围差别大于这个的小色块（瞳孔、高光）会保留
 FEATURE_MAX_CELLS = 6       # "小色块"：周围 5×5 范围里同色的格子不超过这么多
+EASY_DELTA_E = 7.0          # "好填"：差别小于这个的两种颜色合并成一种
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +372,99 @@ def _clean(labels, centers, threshold, passes=2):
 
 
 # ---------------------------------------------------------------------------
+# "好填"：颜色好分辨、没有碎块
+# ---------------------------------------------------------------------------
+
+def _regions(labels):
+    """
+    找出每一块连在一起的同色格子。返回和 labels 一样大的数组，同一块的格子值相同
+    （是这一块里最小的下标）。
+
+    做法：一开始每格自成一块，"上级"是自己；相邻的同色格子把上级改成较小的那个，
+    再让每格直接指向最上面的上级，重复到不再变化。全用 numpy，大图也很快。
+    """
+    index = np.arange(labels.size).reshape(labels.shape)
+    right, down = labels[:, 1:] == labels[:, :-1], labels[1:] == labels[:-1]
+    a = np.concatenate([index[:, 1:][right], index[1:][down]])
+    b = np.concatenate([index[:, :-1][right], index[:-1][down]])
+    parent = index.ravel().copy()
+    while len(a):
+        top_a, top_b = parent[a], parent[b]
+        apart = top_a != top_b
+        a, b, top_a, top_b = a[apart], b[apart], top_a[apart], top_b[apart]
+        np.minimum.at(parent, np.maximum(top_a, top_b), np.minimum(top_a, top_b))
+        while (parent != parent[parent]).any():
+            parent = parent[parent]
+    return parent.reshape(labels.shape)
+
+
+def easy_region_size(cell_count):
+    """"好填"时，一块至少要有几格：图越大，要求越大（48 格的图 3 格，512 格的图最多 16 格）。"""
+    return int(np.clip(round(cell_count / 8000), 3, 16))
+
+
+def _merge_similar(labels, centers, limit):
+    """
+    把很像的颜色一对一对地合并，直到每两种颜色的差别都不小于 limit。
+    留下用得多的那种颜色，不取平均：不然白色背景会被旁边的浅色带偏。
+    """
+    usage = np.bincount(labels.ravel(), minlength=len(centers)).astype(np.float64)
+    distance = np.sqrt(((centers[:, None] - centers[None]) ** 2).sum(-1))
+    np.fill_diagonal(distance, np.inf)
+    distance[usage == 0] = distance[:, usage == 0] = np.inf
+    target = np.arange(len(centers))
+    while (usage > 0).sum() > 2:
+        i, j = np.unravel_index(distance.argmin(), distance.shape)
+        if distance[i, j] >= limit:
+            break
+        if usage[i] < usage[j]:
+            i, j = j, i
+        usage[i], usage[j] = usage[i] + usage[j], 0
+        target[target == j] = i
+        distance[j] = distance[:, j] = np.inf
+    return target[labels]
+
+
+def _merge_small(labels, centers, smallest, important=None):
+    """
+    把不到 smallest 格的碎块并进旁边颜色最接近的一块，一轮一轮做到没有碎块。
+    很显眼的小块（和旁边差别大，比如眼睛的高光）只要有 smallest 的四分之一大就保留。
+    important 为 True 的格子（AI 找到的脸和五官）里，碎块也只要有四分之一大就保留，眼睛、嘴巴才不会糊掉。
+    """
+    labels = labels.copy()
+    distance = np.sqrt(((centers[:, None] - centers[None]) ** 2).sum(-1))
+    for _ in range(30):
+        region = _regions(labels)
+        size = np.bincount(region.ravel(), minlength=labels.size)
+        needed = np.full(labels.size, smallest)
+        if important is not None:
+            inside = np.bincount(region.ravel(), important.ravel(), minlength=labels.size)
+            needed[inside * 2 > size] = (smallest + 3) // 4
+        # 每一对相邻的不同块：(这一块, 旁边那块)，两个方向都要
+        one = np.concatenate([region[:, 1:].ravel(), region[1:].ravel()])
+        two = np.concatenate([region[:, :-1].ravel(), region[:-1].ravel()])
+        border = one != two
+        one, two = np.concatenate([one[border], two[border]]), np.concatenate([two[border], one[border]])
+        # 只并进更大的块（一样大时看下标），这样两个碎块不会互相交换颜色
+        fits = (size[one] < needed[one]) & ((size[two] > size[one]) | ((size[two] == size[one]) & (two < one)))
+        one, two = one[fits], two[fits]
+        flat = labels.ravel()
+        gap = distance[flat[one], flat[two]]
+        order = np.lexsort((-size[two], gap, one))      # 每一块：颜色最接近的排最前面，一样近时选大的
+        one, two, gap = one[order], two[order], gap[order]
+        first = np.ones(len(one), dtype=bool)
+        first[1:] = one[1:] != one[:-1]
+        one, two, gap = one[first], two[first], gap[first]
+        merge = (gap <= FEATURE_DELTA_E) | (size[one] * 4 < smallest)
+        if not merge.any():
+            break
+        color = flat.copy()                              # 每一块（用它的下标代表）的新颜色
+        color[one[merge]] = flat[two[merge]]
+        labels = color[region]
+    return labels
+
+
+# ---------------------------------------------------------------------------
 # 对外的函数
 # ---------------------------------------------------------------------------
 
@@ -404,13 +500,13 @@ def _convert_classic(image, grid_size, color_count, clean):
     palette = np.array(reduced.getpalette(), dtype=np.uint8).reshape(-1, 3)
     if clean:
         labels = _clean(labels, rgb_to_lab(palette), threshold=np.inf, passes=1)
-    return _renumber(labels, palette)
+    return labels, palette
 
 
 def convert(image, grid_size=DEFAULT_GRID_SIZE, color_count=DEFAULT_COLOR_COUNT,
             brightness=1.0, contrast=1.0, saturation=1.0, clean=True, crop=None,
             detail=DEFAULT_DETAIL, importance=None, subject=None, simplify_background=False,
-            style=DEFAULT_STYLE, smoothness=DEFAULT_SMOOTHNESS):
+            style=DEFAULT_STYLE, smoothness=DEFAULT_SMOOTHNESS, easy=False):
     """
     把一张已读取的图片转换成 Picture。
 
@@ -421,12 +517,14 @@ def convert(image, grid_size=DEFAULT_GRID_SIZE, color_count=DEFAULT_COLOR_COUNT,
     importance  AI 识别出的重要区域（人脸、眼睛等），和原图一样大的 0–1 数组
     subject     AI 识别出的主体，和原图一样大的 0–1 数组
     simplify_background  为 True 时把主体以外的背景虚化，颜色多分给主体
+    easy        "好填"：合并很像的颜色，再把碎块并进旁边的色块。大图最有用，代价是少一些细微的渐变
     经典风格不使用 AI 的 importance（虚化背景仍然有效）。
     """
     image, importance, subject = _prepare(image, brightness, contrast, saturation, crop,
                                           importance, subject, simplify_background)
     if style == "classic":
-        return _convert_classic(image, grid_size, color_count, clean)
+        labels, palette = _convert_classic(image, grid_size, color_count, clean)
+        return _finish(labels, rgb_to_lab(palette), palette, easy)
     if style == "clear":
         width, height, cells, weights, cell_importance = _cells(image, grid_size, detail, importance, subject)
         threshold = 25 - 15 * detail
@@ -441,7 +539,15 @@ def convert(image, grid_size=DEFAULT_GRID_SIZE, color_count=DEFAULT_COLOR_COUNT,
     if clean:
         # 重要区域（人脸）里更不容易被当成杂色点
         labels = _clean(labels, centers, threshold * (1 - 0.6 * cell_importance))
-    return _renumber(labels, lab_to_rgb(centers))
+    return _finish(labels, centers, lab_to_rgb(centers), easy, cell_importance > 0.4)
+
+
+def _finish(labels, centers, palette, easy, important=None):
+    """最后一步："好填"处理（打开时），再重新编号。centers 是 Lab 颜色，palette 是同样颜色的 RGB。"""
+    if easy:
+        labels = _merge_similar(labels, centers, EASY_DELTA_E)
+        labels = _merge_small(labels, centers, easy_region_size(labels.size), important)
+    return _renumber(labels, palette)
 
 
 def _renumber(labels, palette):

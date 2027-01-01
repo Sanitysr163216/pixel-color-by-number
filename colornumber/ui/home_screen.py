@@ -2,6 +2,8 @@
 首页：图库和我的作品。
 """
 
+import time
+
 from PIL import Image as PILImage
 
 from kivy.app import App
@@ -12,12 +14,13 @@ from kivy.metrics import dp
 from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
 from kivy.uix.textinput import TextInput
 
-from colornumber.core import library
+from colornumber.core import import_record, library
 from colornumber.core.render import render_state
 from colornumber.ui.common import (TEXT, TEXT_LIGHT, Chip, Dialog, RoundButton,  # noqa: F401
                                    confirm, pil_to_texture, tr)
@@ -341,6 +344,7 @@ class HomeScreen(Screen):
                                 lambda k=kind: self._export(meta, k), "normal", False))
         buttons += [
             (tr("rename"), lambda: self._rename(meta), "normal"),
+            (tr("properties"), lambda: self._show_properties(meta), "normal"),
             self._hide_button(f"project:{meta['id']}"),
             (tr("restart"), lambda: confirm(tr("confirm_restart", name=name),
                                             lambda: self._restart(meta), tr("restart")), "normal"),
@@ -355,6 +359,26 @@ class HomeScreen(Screen):
         app = App.get_running_app()
         _, game = app.store.load(meta["id"], app.settings.wrong_mode)
         export_game(game, app.project_name(meta), kind)
+
+    def _show_properties(self, meta):
+        """作品的大小、创建时间，和导入照片时用的参数。"""
+        app = App.get_running_app()
+        meta, width, height, colors, record = app.store.info(meta["id"])
+        created = time.strftime("%Y-%m-%d %H:%M", time.localtime(meta["created"]))
+        rows = [(tr("info_size"), tr("info_size_value", width=width, height=height, colors=colors)),
+                (tr("info_created"), created)]
+        if record:
+            rows += import_record.rows(record, tr)
+        table = GridLayout(cols=2, spacing=(dp(14), dp(6)), size_hint_y=None)
+        table.bind(minimum_height=table.setter("height"))
+        for name, value in rows:
+            for text, color, align, share in ((name, (0.5, 0.5, 0.55, 1), "right", 0.42), (value, TEXT, "left", 0.58)):
+                label = Label(text=text, color=color, font_size="14sp", halign=align, valign="middle",
+                              size_hint=(share, None), height=dp(20))
+                label.bind(size=lambda widget, size: setattr(widget, "text_size", size))
+                table.add_widget(label)
+        Dialog("" if record else tr("info_no_record"), [(tr("ok"), None, "primary")],
+               title=tr("properties"), content=table).open()
 
     def _rename(self, meta):
         field = TextInput(text=App.get_running_app().project_name(meta), multiline=False, font_size="16sp",

@@ -43,7 +43,7 @@ from colornumber.core.icon_art import ICONS  # noqa: E402
 
 WEB = ROOT / "web"
 SITE = ROOT / "site"
-ICON_SOURCE = ROOT / "Color Number.app" / "Contents" / "Resources" / "AppIcon.icns"
+ICON_SOURCE = ROOT / "packaging" / "phone_icon.png"
 PYODIDE_VERSION = "0.27.7"
 PYODIDE_CDN = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/"
 PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
@@ -212,20 +212,18 @@ def export_music(folder):
 
 
 def app_icons(folder):
-    """从 Mac 的 App 图标生成网页要用的几种尺寸。"""
+    """
+    从 phone_icon.png（用 Color Number 画的头像，每格 1 个像素）生成网页要用的几种尺寸。
+
+    图片铺满整个正方形，没有透明的部分：iPhone 会把透明的地方变成黑边，圆角由系统自己切。
+    先按整数倍放大，再缩小到需要的尺寸，每格才会大小一样、边缘清楚。
+    """
     folder.mkdir(parents=True, exist_ok=True)
-    with Image.open(ICON_SOURCE) as icon:
-        icon.size = (512, 512)
-        icon.load(scale=2)                       # 1024×1024
-        icon = icon.convert("RGBA")
-    for size in (192, 512):
-        icon.resize((size, size), Image.Resampling.LANCZOS).save(folder / f"icon-{size}.png", optimize=True)
-    # iPhone 主屏幕的图标不能有透明的部分（会变成黑色），铺满图标自己的背景色，系统会自动切圆角
-    background = icon.getpixel((512, 80))
-    square = Image.new("RGBA", icon.size, background)
-    square.alpha_composite(icon)
-    square.convert("RGB").resize((180, 180), Image.Resampling.LANCZOS).save(folder / "apple-touch-icon.png")
-    icon.resize((64, 64), Image.Resampling.LANCZOS).save(folder / "favicon.png", optimize=True)
+    with Image.open(ICON_SOURCE) as image:
+        icon = image.convert("RGB")
+    icon = icon.resize((icon.width * 8, icon.height * 8), Image.Resampling.NEAREST)
+    for name, size in (("icon-192", 192), ("icon-512", 512), ("apple-touch-icon", 180), ("favicon", 64)):
+        icon.resize((size, size), Image.Resampling.BOX).save(folder / f"{name}.png", optimize=True)
 
 
 def recognition_version():

@@ -126,6 +126,7 @@ export function loadSettings() {
     gridLimit: 128,           // 导入照片时的上限
     colorLimit: 36,
     convertStyle: "smooth",
+    easyFill: true,           // 合并相近颜色和碎块：手机屏幕小，默认打开
     animeFaces: true,         // 导入照片时识别动漫脸
     hidden: [],
   };
