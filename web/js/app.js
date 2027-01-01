@@ -366,9 +366,21 @@ class App {
       const { width, height, palette, numbers } = picture;
       project = newProject({ width, height, palette, numbers }, tr(`library_${picture.key}`), source);
       project.defaultName = true;
-      await saveProject(project);
+      if (!(await this.store(project))) return;
     }
     this.openProject(project);
+  }
+
+  // 存一个作品；没存上就说一声。返回有没有存上
+  async store(project) {
+    try {
+      await saveProject(project);
+      return true;
+    } catch (error) {
+      console.error(error);
+      toast(tr("web_store_failed"));
+      return false;
+    }
   }
 
   async openProject(project) {
@@ -450,7 +462,7 @@ class App {
             if (!name) return;
             project.name = name;
             project.defaultName = false;
-            await saveProject(project);
+            await this.store(project);
             this.refreshHome();
             this.syncNow();
           },
@@ -464,7 +476,7 @@ class App {
     project.progress = { painted: new Array(project.picture.numbers.length).fill(0), history: [], redo: [] };
     project.completed = false;
     project.ratio = 0;
-    await saveProject(project);
+    await this.store(project);
     this.refreshHome();
     this.syncNow();
   }

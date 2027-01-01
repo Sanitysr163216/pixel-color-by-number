@@ -3,7 +3,7 @@
 
 import { tr } from "./i18n.js";
 import { Cropper, ZoomView } from "./preview.js";
-import { newProject, saveProject } from "./store.js";
+import { newProject } from "./store.js";
 import { toast } from "./ui.js";
 
 // 滑块：名字 → [选项的键, 默认值]。亮度这几个显示成百分比，100 就是不变
@@ -451,7 +451,7 @@ export class ImportScreen {
     const { width, height, palette, numbers } = this.picture;
     const project = newProject({ width, height, palette, numbers }, name, "import");
     project.import = this.picture.record;
-    await saveProject(project);
+    if (!(await this.app.store(project))) return;      // 没存上：留在这一页，参数还在
     this.photoSize = null;
     this.app.openProject(project);
   }

@@ -22,7 +22,7 @@
 
 一共有三种风格（style 参数）：
 - "smooth" 平滑（默认）：不锐化，颜色按面积分配，渐变变成一条条干净的色带；
-  最后用"多数投票"把区域边界上单格的尖角、凹口抹平，形状更圆润
+  最后用"多数投票"把区域边界上单格的尖角、凹口抹平，形状更圆润；又细又长的线条会整条保留
 - "clear"  清晰：上面第 3 步的锐化和细节加权，边缘最清楚
 - "classic" 经典：第一版的做法——每格取平均颜色，再用 Pillow 的"中位切分"减少颜色
 
@@ -57,6 +57,15 @@ MERGE_DELTA_E = 4.0         # 差别小于这个的两种颜色会合并
 SIMILAR_DELTA_E = 10.0      # 差别小于这个的两种颜色算"很接近"
 FEATURE_DELTA_E = 30.0      # 平滑时，和周围差别大于这个的小色块（瞳孔、高光）会保留
 FEATURE_MAX_CELLS = 6       # "小色块"：周围 5×5 范围里同色的格子不超过这么多
+LINE_DELTA_E = 18.0         # 细线：和两边的差别都要大于这个
+LINE_WEAK_DELTA_E = 12.0    # 线压在两格交界时两格都会变淡：差别大于这个、而且线上明显的格子够多，也算
+LINE_FAINT_DELTA_E = 7.0    # 细线上比较淡的部分：接着明显的部分、颜色相近时，差别大于这个就算
+LINE_SHORT_THIN = 1.25      # 短的线（不到 LINE_MIN_CELLS 的两倍）要够直：格子数不超过外框对角线的这么多倍
+LINE_HUE_DELTA_E = 9.0      # 线上相邻两格，除了被背景冲淡以外的颜色差别，超过这个就不是同一条线
+LINE_GROW_CELLS = 6         # 细线最多往淡的地方延伸这么多格
+LINE_MIN_CELLS = 8          # 细线至少要有这么多格长；大图要更长（长边的 1/40），不然油画的笔触也会被当成线
+SPARE_SHARE = 2 / 3         # "好填"合并以后，颜色剩下不到要求的这个比例，就把空出来的补上
+SPARE_DELTA_E = 8.0         # 补的颜色给这些格子：和现有颜色的差别都大于这个
 EASY_DELTA_E = 7.0          # "好填"：差别小于这个的两种颜色合并成一种
 
 
@@ -372,6 +381,156 @@ def _clean(labels, centers, threshold, passes=2):
 
 
 # ---------------------------------------------------------------------------
+# 细线：又细又长的线条（丝线、描边、发丝）要连着，不能断
+# ---------------------------------------------------------------------------
+
+AROUND = ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))      # 周围 8 格
+
+
+def _shift(array, dy, dx):
+    """整张图移动 (dy, dx) 格，空出来的地方用最边上的值补。"""
+    height, width = array.shape[:2]
+    rows = np.clip(np.arange(height) - dy, 0, height - 1)
+    cols = np.clip(np.arange(width) - dx, 0, width - 1)
+    return array[rows][:, cols]
+
+
+def _long_and_thin(line, cells, toward, strength, thin):
+    """把 line 里挨着的格子连成一条条，只留下又细又长的。返回 (每格属于哪条线, 线的数量)。"""
+    height, width = line.shape
+    # 把挨着（包括斜着挨着）的、颜色相近的格子连成一条线
+    index = np.arange(height * width).reshape(height, width)
+    pairs = []
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        a = (slice(dy, None), slice(max(dx, 0), width + min(dx, 0)))
+        b = (slice(None, height - dy), slice(max(-dx, 0), width - max(dx, 0)))
+        step = cells[a] - cells[b]
+        close = np.sqrt((step ** 2).sum(-1)) < 1.5 * LINE_DELTA_E
+        # 细线压在格子边上会被背景冲淡，颜色只朝背景的方向变；朝别的方向变，说明是两样东西挨在一起
+        middle = toward[a] + toward[b]
+        middle /= np.maximum(1e-6, np.sqrt((middle ** 2).sum(-1, keepdims=True)))
+        other = step - (step * middle).sum(-1, keepdims=True) * middle
+        close &= np.sqrt((other ** 2).sum(-1)) < LINE_HUE_DELTA_E
+        alike = (toward[a] * toward[b]).sum(-1) > 0.5        # 亮线旁边的暗缝不是同一条线
+        both = line[a] & line[b] & close & alike
+        pairs.append((index[a][both], index[b][both]))
+    group = _join(np.concatenate([p[0] for p in pairs]), np.concatenate([p[1] for p in pairs]),
+                  height * width).reshape(height, width)
+    ys, xs = np.nonzero(line)
+    ids, which = np.unique(group[line], return_inverse=True)
+    low, high = np.full((len(ids), 2), 10 ** 9), np.full((len(ids), 2), -1)
+    np.minimum.at(low, which, np.stack([ys, xs], 1))
+    np.maximum.at(high, which, np.stack([ys, xs], 1))
+    length = (high - low).max(1) + 1                # 外框的长边
+    size = np.bincount(which, minlength=len(ids))
+    clear = np.bincount(which, strength[line] > LINE_DELTA_E, minlength=len(ids))
+    solid = np.ones_like(line)                      # 周围 3×3 全在线上：说明这里是一块，不是线
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            solid &= _shift(line, dy, dx)
+    solid_cells = np.bincount(which, solid[line], minlength=len(ids))
+    good = ((length >= max(LINE_MIN_CELLS, max(height, width) / 40))        # 够长
+            & (size <= np.where(length < 2 * LINE_MIN_CELLS, LINE_SHORT_THIN, thin)    # 没有交错成网；短的还要够直，
+               * np.hypot(*(high - low + 1).T))                             # 不然小块阴影也会被当成线
+            & (clear >= 0.4 * size)                                         # 明显的格子够多
+            & (solid_cells <= 0.04 * size))                                 # 没有实心块
+    found = np.full((height, width), -1)
+    found[ys, xs] = np.where(good, np.cumsum(good) - 1, -1)[which]
+    return found, int(good.sum())
+
+
+def _find_lines(cells):
+    """
+    找出细线上的格子，返回 (每格属于哪条线, 线的数量, 每格有多明显)，不在线上的是 -1。
+
+    细线上的一格：和它两侧（隔一格或两格，所以线最多约两格宽）的颜色都差很多，
+    而且两侧在同一个方向上和它不同（比如都比它亮），才是线，不是两块颜色的交界。
+    四个方向都试一遍。连起来够长、没有实心块、也没有交错成网的才算；最后往颜色相近的淡处延伸几格，接上断口。
+    """
+    height, width = cells.shape[:2]
+    strength = np.zeros((height, width))         # 和两侧的差别，越大越明显
+    toward = np.zeros_like(cells)                # 往哪个方向不同：更亮、更暗、更红……
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        for near, far in ((1, 1), (1, 2), (2, 1)):
+            one = cells - _shift(cells, dy * near, dx * near)
+            two = cells - _shift(cells, -dy * far, -dx * far)
+            size_one, size_two = np.sqrt((one ** 2).sum(-1)), np.sqrt((two ** 2).sum(-1))
+            same_way = (one * two).sum(-1) > 0.5 * size_one * size_two
+            value = np.where(same_way, np.minimum(size_one, size_two), 0)
+            better = value > strength
+            strength[better], toward[better] = value[better], (one + two)[better]
+    toward /= np.maximum(1e-6, np.sqrt((toward ** 2).sum(-1, keepdims=True)))
+    # 先找明显的线；再找淡一些的（要更直更细），不和已经找到的重叠
+    found, count = _long_and_thin(strength > LINE_DELTA_E, cells, toward, strength, 2.5)
+    weak, weak_count = _long_and_thin(strength > LINE_WEAK_DELTA_E, cells, toward, strength, 1.6)
+    taken = np.zeros(weak_count + 1, dtype=bool)
+    taken[weak[found >= 0]] = True                  # 最后一个位置给 -1（不在线上）
+    taken[-1] = True
+    found = np.where(taken[weak], found, weak + count)
+    used, which = np.unique(found[found >= 0], return_inverse=True)
+    found[found >= 0], count = which, len(used)
+    if count == 0:
+        return found, 0, strength
+
+    on = found >= 0
+    color = np.stack([np.bincount(found[on], cells[on][:, i], minlength=count) for i in range(3)], 1)
+    color /= np.bincount(found[on], minlength=count)[:, None]
+    way = np.stack([np.bincount(found[on], toward[on][:, i], minlength=count) for i in range(3)], 1)
+    for _ in range(LINE_GROW_CELLS):
+        grown = found.copy()
+        # 只从末端往前长：旁边已经有三格以上在线上的地方不算末端，不然线会越长越宽
+        around = sum((_shift(found, dy, dx) >= 0).astype(np.int8) for dy, dx in AROUND)
+        end = around <= 2
+        for dy, dx in AROUND:
+            near = _shift(found, dy, dx)
+            # 顺着线原来的方向（可以稍微拐弯）：再往后一格也要在同一条线上
+            behind = ((2 * dy, 2 * dx), (2 * dy, dx), (dy, 2 * dx)) if dy and dx else \
+                ((2 * dy, 2 * dx), (2 * dy + dx, 2 * dx + dy), (2 * dy - dx, 2 * dx - dy))
+            ahead = (near >= 0) & np.any([near == _shift(found, *step) for step in behind], axis=0)
+            ys, xs = np.nonzero(ahead & (grown < 0) & (strength > LINE_FAINT_DELTA_E) & end)
+            similar = np.sqrt(((cells[ys, xs] - color[near[ys, xs]]) ** 2).sum(-1)) < LINE_DELTA_E
+            similar &= (toward[ys, xs] * way[near[ys, xs]]).sum(-1) > 0
+            grown[ys[similar], xs[similar]] = near[ys[similar], xs[similar]]
+        found = grown
+    # 延伸以后再看一次：短的线如果拐出了弯，就是小块阴影，不是线
+    for number in range(count):
+        ys, xs = np.nonzero(found == number)
+        rows, cols = np.ptp(ys) + 1, np.ptp(xs) + 1
+        if max(rows, cols) < 2 * LINE_MIN_CELLS and len(ys) > LINE_SHORT_THIN * np.hypot(rows, cols):
+            found[ys, xs] = -1
+    used, which = np.unique(found[found >= 0], return_inverse=True)
+    found[found >= 0] = which
+    return found, len(used), strength
+
+
+def _draw_lines(labels, found, count, strength, cells, centers):
+    """
+    让每条细线用一种颜色连起来：线上的格子投票，越明显的格子票越重，这样线不会变淡。返回 (新的 labels, 哪些格子在线上)。
+    斜着的地方补一格，这样上下左右也连着，用魔棒可以一次填完。
+    """
+    labels, found = labels.copy(), found.copy()
+    for dx in (1, -1):
+        a = (slice(1, None), slice(max(dx, 0), labels.shape[1] + min(dx, 0)))
+        b = (slice(None, -1), slice(max(-dx, 0), labels.shape[1] - max(dx, 0)))
+        ys, xs = np.nonzero((found[a] >= 0) & (found[a] == found[b]))
+        ya, xa = ys + 1, xs + max(dx, 0)            # 下面那格；上面那格是 (ya-1, xa-dx)
+        number = found[ya, xa]
+        apart = (found[ya - 1, xa] != number) & (found[ya, xa - dx] != number)
+        ya, xa, number = ya[apart], xa[apart], number[apart]
+        color = cells[ya, xa]
+        up = ((cells[ya - 1, xa] - color) ** 2).sum(-1)
+        side = ((cells[ya, xa - dx] - color) ** 2).sum(-1)
+        fill_y, fill_x = np.where(up <= side, ya - 1, ya), np.where(up <= side, xa, xa - dx)
+        empty = found[fill_y, fill_x] < 0
+        found[fill_y[empty], fill_x[empty]] = number[empty]
+    on = found >= 0
+    votes = np.zeros((count, len(centers)))
+    np.add.at(votes, (found[on], labels[on]), strength[on])
+    labels[on] = votes.argmax(1)[found[on]]
+    return labels, on
+
+
+# ---------------------------------------------------------------------------
 # "好填"：颜色好分辨、没有碎块
 # ---------------------------------------------------------------------------
 
@@ -387,7 +546,12 @@ def _regions(labels):
     right, down = labels[:, 1:] == labels[:, :-1], labels[1:] == labels[:-1]
     a = np.concatenate([index[:, 1:][right], index[1:][down]])
     b = np.concatenate([index[:, :-1][right], index[:-1][down]])
-    parent = index.ravel().copy()
+    return _join(a, b, labels.size).reshape(labels.shape)
+
+
+def _join(a, b, count):
+    """a[i] 和 b[i] 是连着的。返回每个格子所在那一组里最小的编号。"""
+    parent = np.arange(count)
     while len(a):
         top_a, top_b = parent[a], parent[b]
         apart = top_a != top_b
@@ -395,7 +559,7 @@ def _regions(labels):
         np.minimum.at(parent, np.maximum(top_a, top_b), np.minimum(top_a, top_b))
         while (parent != parent[parent]).any():
             parent = parent[parent]
-    return parent.reshape(labels.shape)
+    return parent
 
 
 def easy_region_size(cell_count):
@@ -425,7 +589,42 @@ def _merge_similar(labels, centers, limit):
     return target[labels]
 
 
-def _merge_small(labels, centers, smallest, important=None):
+def _apart(points, weights, centers, limit):
+    """按用得多少排队，只留下和前面的颜色都差 limit 以上的颜色。"""
+    usage = np.bincount(_nearest(points, centers), weights, minlength=len(centers))
+    kept = []
+    for index in np.argsort(-usage, kind="stable"):
+        if all(((centers[index] - centers[other]) ** 2).sum() >= limit ** 2 for other in kept):
+            kept.append(index)
+    return centers[kept]
+
+
+def _use_spare_colors(points, weights, centers, color_count):
+    """
+    整张图颜色都很接近时（比如发黄的古画），"好填"会把大部分颜色合并掉，画面就空了。
+    这时把空出来的颜色补给现在显示得最不准的格子；补的颜色和已有的都分得清。
+    颜色本来就够用的图不动：补了也不会更像，还可能让背景偏色。
+    """
+    apart = _apart(points, weights, centers, EASY_DELTA_E)
+    if len(apart) >= SPARE_SHARE * color_count:
+        return centers
+    centers = apart
+    for seed in range(1, 7):
+        spare = color_count - len(centers)
+        error = np.sqrt(((points - centers[_nearest(points, centers)]) ** 2).sum(1))
+        poorly_shown = error > SPARE_DELTA_E
+        if spare <= 0 or poorly_shown.sum() < max(spare, 8):
+            break
+        before = len(centers)
+        for color in _kmeans(points[poorly_shown], (weights * error)[poorly_shown], spare, seed=seed):
+            if (((centers - color) ** 2).sum(1) >= EASY_DELTA_E ** 2).all():
+                centers = np.vstack([centers, color])
+        if len(centers) == before:
+            break
+    return centers
+
+
+def _merge_small(labels, centers, smallest, important=None, lines=None):
     """
     把不到 smallest 格的碎块并进旁边颜色最接近的一块，一轮一轮做到没有碎块。
     很显眼的小块（和旁边差别大，比如眼睛的高光）只要有 smallest 的四分之一大就保留。
@@ -440,6 +639,8 @@ def _merge_small(labels, centers, smallest, important=None):
         if important is not None:
             inside = np.bincount(region.ravel(), important.ravel(), minlength=labels.size)
             needed[inside * 2 > size] = (smallest + 3) // 4
+        if lines is not None:
+            needed[region[lines]] = 0           # 细线不合并
         # 每一对相邻的不同块：(这一块, 旁边那块)，两个方向都要
         one = np.concatenate([region[:, 1:].ravel(), region[1:].ravel()])
         two = np.concatenate([region[:, :-1].ravel(), region[:-1].ravel()])
@@ -533,20 +734,31 @@ def convert(image, grid_size=DEFAULT_GRID_SIZE, color_count=DEFAULT_COLOR_COUNT,
         threshold = 18
     points = cells.reshape(-1, 3)
     centers = _palette(points, weights.reshape(-1), color_count)
-    labels = _nearest(points, centers).reshape(height, width)
+    if easy:
+        centers = _use_spare_colors(points, weights.reshape(-1), centers, color_count)
+    lines = None
+    nearest = labels = _nearest(points, centers).reshape(height, width)
     if style == "smooth":
         labels = _majority(labels, 1 + round(2 * smoothness), centers, protect=cell_importance > 0.4)
+    if style == "smooth" or easy:               # 这两种处理会弄断细线，所以把细线补回来
+        found, count, strength = _find_lines(cells)
+        if count:
+            drawn, lines = _draw_lines(nearest, found, count, strength, cells, centers)
+            labels = np.where(lines, drawn, labels)
+    before = labels
     if clean:
         # 重要区域（人脸）里更不容易被当成杂色点
         labels = _clean(labels, centers, threshold * (1 - 0.6 * cell_importance))
-    return _finish(labels, centers, lab_to_rgb(centers), easy, cell_importance > 0.4)
+    if lines is not None:
+        labels = np.where(lines, before, labels)
+    return _finish(labels, centers, lab_to_rgb(centers), easy, cell_importance > 0.4, lines)
 
 
-def _finish(labels, centers, palette, easy, important=None):
+def _finish(labels, centers, palette, easy, important=None, lines=None):
     """最后一步："好填"处理（打开时），再重新编号。centers 是 Lab 颜色，palette 是同样颜色的 RGB。"""
     if easy:
         labels = _merge_similar(labels, centers, EASY_DELTA_E)
-        labels = _merge_small(labels, centers, easy_region_size(labels.size), important)
+        labels = _merge_small(labels, centers, easy_region_size(labels.size), important, lines)
     return _renumber(labels, palette)
 
 

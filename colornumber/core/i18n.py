@@ -360,6 +360,16 @@ STRINGS = {
                          "en": "No {number}s here. Zoom in with two fingers, or tap the light bulb to find one"},
     "web_already_complete": {"zh": "这幅画已经填完了。想再填一次，可以在\"我的作品\"里点\"…\"→\"重新开始\"",
                              "en": "This picture is finished. To color it again, tap \"…\" → \"Restart\" in My Works"},
+    "web_save_failed": {"zh": "进度没有存上，正在自动重试。手机空间可能不够了，先别关掉这个 App",
+                        "en": "Your progress isn't saved yet. Trying again automatically. "
+                              "Your phone may be out of space; keep the app open"},
+    "web_store_failed": {"zh": "没有存上，手机空间可能不够了", "en": "Couldn't save. Your phone may be out of space"},
+    "web_leave_title": {"zh": "进度还没有存上", "en": "Progress not saved"},
+    "web_leave_text": {"zh": "现在离开，最近填的格子会丢掉。可以先清理一下手机空间，再试一次。",
+                       "en": "If you leave now, the cells you filled most recently will be lost. "
+                             "You can free up some space and try again."},
+    "web_save_again": {"zh": "再存一次", "en": "Try again"},
+    "web_leave_anyway": {"zh": "不存，直接离开", "en": "Leave without saving"},
     "web_install_title": {"zh": "放到手机主屏幕", "en": "Add to your home screen"},
     "web_install_ios": {"zh": "iPhone / iPad：在 Safari 里点\"分享\"按钮，再点\"添加到主屏幕\"。以后从主屏幕打开，没有网络也能玩。",
                         "en": "iPhone / iPad: in Safari, tap the Share button, then \"Add to Home Screen\". "

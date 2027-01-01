@@ -12,7 +12,7 @@ The interface is in English by default; Chinese is available under **Settings â†
 - **Built-in library**: 24 pictures in four categories (animals, food, nature, things), from a ginger cat and a penguin to a donut, a starry lake and a lighthouse
 - **Art**: 27 built-in masterpieces, Chinese and Western, that work **offline** (also in mainland China), from The Met (CC0) and the National Palace Museum, Taipei (CC BY 4.0), with full credits; plus online search of public-domain paintings and prints from the [Art Institute of Chicago](https://www.artic.edu) (CC0)
 - **Import your own photos** (JPG, PNG, iPhone HEIC, â€¦): crop, adjust brightness/contrast/saturation, choose the grid size and number of colors (drag the sliders or type a number), live preview that you can zoom and pan, one-click reset to defaults
-  - **Three styles**: **Smooth** (default: soft color transitions, rounded shapes without jagged corners), **Sharp** (sharpened edges, most detail) and **Classic** (the first version's algorithm)
+  - **Three styles**: **Smooth** (default: soft color transitions, rounded shapes without jagged corners, long thin lines kept in one piece), **Sharp** (sharpened edges, most detail) and **Classic** (the first version's algorithm)
   - **Compare with the original**: drag a divider between the original photo and the pixel art, with a "similar to the original" score
   - Colors are chosen in the perceptual Lab color space, and small but striking colors (eye whites, lips, highlights) get their own palette slots
   - **Recommended color count** for each picture (faithful, yet with colors that are easy to tell apart), plus a warning when colors look alike

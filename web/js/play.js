@@ -11,6 +11,7 @@ import { saveProject } from "./store.js";
 import { button, confirmDialog, dialog, el, longPress, toast } from "./ui.js";
 
 const SAVE_DELAY = 1000;        // 停笔 1 秒后自动保存
+const RETRY_DELAY = 5000;       // 没存上时，过 5 秒再试
 const BRUSH_SIZES = [1, 3, 5];
 
 export class PlayScreen {
@@ -71,7 +72,10 @@ export class PlayScreen {
       });
       this.brushBar.append(this.brushButtons[size]);
     }
-    this.root.querySelector(".board-box").append(this.brushBar);
+    // 没存上时，画布上方一直显示这一条，存上了才消失
+    this.saveWarning = el("div", { class: "save-warning", role: "alert", "data-tr": "web_save_failed", text: tr("web_save_failed") });
+    this.saveWarning.hidden = true;
+    this.root.querySelector(".board-box").append(this.brushBar, this.saveWarning);
   }
 
   // ---------------------------------------------------------------- 打开和保存
@@ -80,6 +84,7 @@ export class PlayScreen {
     this.project = project;
     this.game = new Game(project.picture, project.progress, this.app.settings.wrongMode);
     this.saved = this.game.painted.slice();      // 存档里的样子，用来判断有没有新填的格子
+    this.saveWarning.hidden = true;
     this.wasComplete = this.game.isComplete();
     this.root.querySelector("#play-title").textContent = this.app.projectName(project);
     this.board.load(this.game);
@@ -95,14 +100,31 @@ export class PlayScreen {
     this.saveTimer = setTimeout(() => this.saveNow(), SAVE_DELAY);
   }
 
-  saveNow() {
+  // 返回有没有存上。没存上（比如手机空间满了）就提醒，并且过几秒再试
+  async saveNow() {
     clearTimeout(this.saveTimer);
-    if (!this.project || !this.game || this.replacing) return Promise.resolve();
-    this.saved = this.game.painted.slice();
-    this.project.progress = this.game.toJSON();
-    this.project.ratio = this.game.progress();
-    this.project.completed = this.game.isComplete();
-    return saveProject(this.project);
+    const { project, game } = this;
+    if (!project || !game || this.replacing) return true;
+    const painted = game.painted.slice();
+    project.progress = game.toJSON();
+    project.ratio = game.progress();
+    project.completed = game.isComplete();
+    let stored = true;
+    try {
+      await saveProject(project);
+    } catch (error) {
+      console.error(error);
+      stored = false;
+    }
+    if (this.game !== game) return stored;       // 存的时候已经离开或者换了图
+    this.saveWarning.hidden = stored;
+    if (stored) {
+      this.saved = painted;
+    } else {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = setTimeout(() => this.saveNow(), RETRY_DELAY);
+    }
+    return stored;
   }
 
   // 存档以后有没有新填的格子
@@ -127,8 +149,28 @@ export class PlayScreen {
   }
 
   async goBack() {
-    if (this.board.locked) return;
-    await this.saveNow();
+    if (this.board.locked || this.leaving) return;
+    this.leaving = true;              // 存的时候又点了一次返回：不用理
+    const stored = await this.saveNow();
+    this.leaving = false;
+    if (stored) this.leave();
+    else this.askLeave();
+  }
+
+  // 没存上还要返回：让玩家自己决定
+  askLeave() {
+    dialog({
+      title: tr("web_leave_title"), text: tr("web_leave_text"),
+      buttons: [
+        { label: tr("web_save_again"), kind: "primary", action: () => this.goBack() },
+        { label: tr("web_leave_anyway"), kind: "danger", action: () => this.leave() },
+        { label: tr("cancel") },
+      ],
+    });
+  }
+
+  leave() {
+    clearTimeout(this.saveTimer);
     this.project = null;
     this.game = null;
     this.app.showHome();
@@ -175,10 +217,9 @@ export class PlayScreen {
   }
 
   select(number) {
-    this.board.selected = number;
+    this.board.select(number);
     for (const [n, swatch] of this.swatches) swatch.classList.toggle("selected", n === number);
     this.swatches.get(number)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-    this.board.requestDraw();
   }
 
   updateProgress() {

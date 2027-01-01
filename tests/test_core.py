@@ -661,3 +661,66 @@ def test_phone_icon_has_no_black_border(tmp_path):
         with Image.open(tmp_path / f"{name}.png") as icon:
             assert icon.mode == "RGB" and icon.size == (size, size)      # 没有透明的部分
             assert min(icon.getpixel((0, 0))) > 150
+
+
+def test_thin_lines_stay_in_one_piece():
+    from PIL import ImageDraw
+    # 先画大再缩小，线的边缘是柔和的，和真实图片一样
+    image = Image.new("RGB", (3840, 3840), (245, 245, 245))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((2000, 0, 3840, 3840), fill=(60, 60, 80))
+    draw.line((160, 480, 1760, 2480), fill=(215, 30, 80), width=36)                      # 斜线
+    draw.arc((2142, 1182, 3618, 3218), 180, 360, fill=(250, 110, 140), width=36)         # 弧线
+    image = image.resize((960, 960), Image.Resampling.BOX)
+    for grid in (48, 96):
+        for easy in (False, True):
+            picture = converter.convert(image, grid_size=grid, color_count=16, style="smooth", easy=easy)
+            labels = np.array(picture.numbers) - 1
+            red = converter.rgb_to_lab(picture.palette)[:, 1] > 15      # 线的颜色偏红，背景不偏
+            regions = converter._regions(np.where(red[labels], 1, 0))
+            for half in (slice(0, grid // 2), slice(grid * 25 // 48 + 1, grid)):
+                on = red[labels[:, half]]
+                pieces = np.unique(regions[:, half][on])
+                assert len(pieces) == 1, (grid, easy, half, len(pieces))      # 上下左右连成一条
+                assert grid * 0.4 < on.sum() < grid * 1.4, (grid, easy, on.sum())     # 没有变粗
+
+    # 两块颜色的交界、纯色和很小的图都不算线
+    edge = np.zeros((40, 40, 3))
+    edge[:, 20:] = 60
+    assert converter._find_lines(edge)[1] == 0
+    for shape in ((1, 16, 3), (1, 1, 3), (16, 2, 3)):
+        assert converter._find_lines(np.zeros(shape))[1] == 0
+
+    # 短而弯的深色小块（头发的阴影）不算线，同样长的直线算
+    hook = np.full((40, 40, 3), (90.0, 0, 0))
+    hook[10:19, 20] = hook[10, 20:25] = hook[18, 16:21] = (50, 6, 6)
+    assert converter._find_lines(hook)[1] == 0
+    straight = np.full((40, 40, 3), (90.0, 0, 0))
+    straight[10:19, 20] = (50, 6, 6)
+    assert converter._find_lines(straight)[1] == 1
+
+    # 两种不同色调的深色线头尾相接，是两条线，不会连成一种颜色
+    two = np.full((40, 40, 3), (90.0, 0, 0))
+    two[2:20, 20], two[20:38, 20] = (50, 12, 12), (50, 0, -12)
+    found, count, _ = converter._find_lines(two)
+    assert count == 2 and found[5, 20] != found[30, 20]
+
+
+def test_easy_fill_uses_spare_colors_only_when_many_are_left():
+    # 发黄的纸上有一些淡淡的形状：颜色都很接近，合并后会空出很多
+    rng = np.random.default_rng(3)
+    lab = np.full((960, 960, 3), (60.0, 8.0, 24.0)) + rng.normal(0, 1, (960, 960, 1))
+    lab[200:500, 200:420] = (50, 6, 20)
+    lab[560:800, 120:360] = (57, 18, 24)
+    lab[300:640, 600:800] = (66, 5, 16)
+    image = Image.fromarray(converter.lab_to_rgb(lab))
+    picture = converter.convert(image, grid_size=48, color_count=16, easy=True)
+    assert len(picture.palette) >= 4                                   # 每个形状都看得见
+    assert converter.similar_color_pairs(picture.palette, 6.5) == 0    # 颜色都分得清
+    assert len(picture.palette) <= 16
+
+    # 颜色够用的图不动
+    points = rng.uniform((10, -60, -60), (95, 60, 60), (4000, 3))
+    weights = np.ones(len(points))
+    centers = converter._palette(points, weights, 16)
+    assert converter._use_spare_colors(points, weights, centers, 16) is centers

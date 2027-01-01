@@ -13,6 +13,7 @@ const FADE_END = 18;
 const SKIP_TAP_TIME = 500; // 回放时，两次点击间隔不超过这么多毫秒算"连点"
 const MAX_SCALE = 72;
 const FINGER = 12;          // 缩得很小时，手指周围这么多 CSS 像素以内、编号正确的格子都会填上
+const HIGHLIGHT_FAR = [112, 152, 240];          // 缩小时，当前编号没填的格子
 const HIGHLIGHT = "rgba(77, 133, 242, 0.30)";   // 当前编号的格子
 
 export class Board {
@@ -67,7 +68,9 @@ export class Board {
 
   setPixel(idx, value) {
     const answer = this.game.answer[idx];
-    const color = value ? this.game.picture.palette[value - 1] : this.greys[answer - 1];
+    let color = this.greys[answer - 1];
+    if (value) color = this.game.picture.palette[value - 1];
+    else if (answer === this.selected && !this.replay) color = HIGHLIGHT_FAR;     // 回放时不标
     const i = idx * 4;
     this.layerData.data.set([color[0], color[1], color[2], 255], i);
     this.maskData.data.set([255, 255, 255, value ? 0 : 255], i);
@@ -87,6 +90,14 @@ export class Board {
   refreshCells(changed) {
     for (const idx of changed) this.setPixel(idx, this.game.painted[idx]);
     this.flushLayers();
+  }
+
+  // 换颜色：取消旧编号的标记，标出新编号
+  select(number) {
+    const old = this.selected;
+    this.selected = number;
+    if (!this.game || old === number) return;
+    this.refreshCells([...(this.game.cellsByNumber[old] || []), ...this.game.cellsByNumber[number]]);
   }
 
   // ---------------------------------------------------------------- 视图

@@ -26,6 +26,7 @@ function open() {
         database.close();
         database = null;
       };
+      database.onclose = () => { database = null; };   // 浏览器自己断开了：下次用时重新打开
       resolve(database);
     };
     request.onerror = () => reject(request.error);
@@ -34,12 +35,18 @@ function open() {
 
 // 在一个"事务"里对一个表做一件事，返回结果
 async function run(mode, action, table = STORE) {
-  const db = await open();
+  let transaction;
+  try {
+    transaction = (await open()).transaction(table, mode);
+  } catch {
+    database = null;                  // iPhone 从后台回来时，连接有时会断：重新打开再试一次
+    transaction = (await open()).transaction(table, mode);
+  }
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(table, mode);
     const request = action(transaction.objectStore(table));
     transaction.oncomplete = () => resolve(request ? request.result : undefined);
     transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);      // 空间不够时，有的浏览器只报"中止"
   });
 }
 
