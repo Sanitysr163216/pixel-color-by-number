@@ -285,8 +285,8 @@ released under CC0 (public domain). They were converted to loudness-matched OGG 
 
 ## License
 
-The code is released under the [MIT License](LICENSE). The character on the phone icon
-(`packaging/phone_icon.png`) is not covered by it; please do not reuse that artwork. The featured music in `colornumber/assets/music/`
+The code is released under the [MIT License](LICENSE). The character on the app icon
+(`packaging/phone_icon.png` and the icons made from it) is not covered by it; please do not reuse that artwork. The featured music in `colornumber/assets/music/`
 is CC0 (public domain); see the credits above. The built-in artworks in `colornumber/assets/artworks/` are CC0
 (The Met) or CC BY 4.0 (National Palace Museum, Taipei); see the built-in art credits above.
 The anime face models in `colornumber/assets/models/` are MIT licensed: face detection by

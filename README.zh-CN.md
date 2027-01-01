@@ -295,7 +295,7 @@ pytest
 ## 许可证
 
 代码使用 [MIT 许可证](LICENSE)：任何人都可以免费使用、修改和分发，只需要保留版权声明。
-手机图标上的人物（`packaging/phone_icon.png`）不包括在内，请不要拿去使用。
+图标上的人物（`packaging/phone_icon.png` 和用它生成的图标）不包括在内，请不要拿去使用。
 
 动漫脸识别模型（`colornumber/assets/models/`）也是 MIT 许可证：找脸用的是
 [light-anime-face-detector](https://github.com/cheese-roll/light-anime-face-detector)，找五官用的是
