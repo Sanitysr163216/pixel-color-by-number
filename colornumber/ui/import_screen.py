@@ -1,6 +1,6 @@
 """
 导入照片：裁剪、调整亮度/对比度/饱和度、选择格子数和颜色数，并实时预览。
-会推荐一个颜色数，提醒很接近的颜色；在 macOS 上还可以用 AI 识别人脸和主体。
+会推荐一个颜色数，提醒很接近的颜色；还可以用 AI 识别人脸和主体，一键裁到头部。
 """
 
 import math
@@ -249,7 +249,7 @@ Builder.load_string("""
                     text: app.tr("clean_stray", app.lang)
                     state: "down"
                     on_state: root.schedule_preview()
-                # AI 按钮只在有 Apple Vision 的 Mac 上显示（其他系统宽度为 0，看不见）
+                # AI 按钮只在能用 AI 识别时显示（不能用时宽度为 0，看不见）
                 Chip:
                     id: ai
                     text: app.tr("ai_assist", app.lang)
@@ -258,6 +258,16 @@ Builder.load_string("""
                     size_hint_x: 1 if root.ai_available else 0
                     width: 0
                     on_state: root.on_ai_toggle()
+                RoundButton:
+                    # 有好几张脸时，再点一次换到下一张
+                    id: crop_to_head
+                    text: app.tr("crop_to_head", app.lang)
+                    height: "36dp"
+                    disabled: not root.face_found or ai.state != "down"
+                    opacity: 0 if not root.ai_available else (1 if (root.face_found and ai.state == "down") else 0.4)
+                    size_hint_x: 1 if root.ai_available else 0
+                    width: 0
+                    on_release: root.crop_to_head()
                 Chip:
                     id: blur_background
                     text: app.tr("blur_background", app.lang)
@@ -638,6 +648,7 @@ class ImportScreen(Screen):
     recommended = NumericProperty(0)
     ai_available = BooleanProperty(False)
     subject_found = BooleanProperty(False)
+    face_found = BooleanProperty(False)
     ai_status = StringProperty("")
 
     def __init__(self, **kwargs):
@@ -674,6 +685,8 @@ class ImportScreen(Screen):
         self._photo_id += 1
         self.analysis = None
         self.subject_found = False
+        self.face_found = False
+        self._next_head = 0               # 下次点"裁到头部"时裁第几张脸
         self._recommend_key = None
         self.recommended = 0
         self.recommendation = ""
@@ -709,6 +722,7 @@ class ImportScreen(Screen):
             return
         self.analysis = result
         self.subject_found = result is not None and result.subject is not None
+        self.face_found = result is not None and bool(result.boxes)
         self._update_ai_status()
         if self.ids.ai.state == "down":
             self._recommend_key = None
@@ -754,6 +768,14 @@ class ImportScreen(Screen):
         ids.compare.state = "normal"
         ids.ai.state = "down" if self.ai_available else "normal"
         self.set_style(converter.DEFAULT_STYLE)
+
+    def crop_to_head(self):
+        """把裁剪框移到头部。先裁最大的脸，再点一次换到下一张。"""
+        if self.analysis is None or not self.analysis.boxes:
+            return
+        heads = vision.head_crops(self.analysis.boxes, *self.work_image.size)
+        self.ids.crop.crop = list(heads[self._next_head % len(heads)])
+        self._next_head += 1
 
     def on_ai_toggle(self):
         App.get_running_app().update_setting("ai_assist", self.ids.ai.state == "down")

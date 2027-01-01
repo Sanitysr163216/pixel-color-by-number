@@ -13,6 +13,8 @@ dependencies:
   - certifi          # 在线图库联网时用的安全证书
   - pip
   - pip:
+      # 动漫脸识别。在 Mac 上需要 macOS 14 以上，更旧的系统跳过，软件照常工作
+      - onnxruntime; sys_platform != "darwin" or platform_release >= "23"
       # 只在 macOS 上安装：触控板手势和 AI 识别（Apple Vision）需要它们
       - pyobjc-framework-Cocoa; sys_platform == "darwin"
       - pyobjc-framework-Quartz; sys_platform == "darwin"

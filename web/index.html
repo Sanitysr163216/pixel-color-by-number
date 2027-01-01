@@ -33,6 +33,10 @@
     <div id="home-categories" class="chips scroll-x"></div>
     <div id="home-filters" class="chips scroll-x" hidden></div>
     <div id="home-art-categories" class="chips scroll-x" hidden></div>
+    <form id="home-search" class="search" hidden>
+      <input class="text-input" type="search" enterkeyhint="search" autocapitalize="off" data-tr-placeholder="online_search_hint">
+      <button class="button primary" type="submit" data-tr="search"></button>
+    </form>
     <p id="home-art-credit" class="art-credit" data-tr="art_builtin_credit" hidden></p>
     <main id="home-grid" class="grid"></main>
   </section>
@@ -61,31 +65,58 @@
     </header>
     <input id="photo-input" type="file" accept="image/*" hidden>
     <div class="import-preview">
-      <canvas id="import-preview"></canvas>
-      <img id="import-original" alt="">
-      <button id="import-compare" class="chip small compare" type="button" data-tr="web_hold_to_compare"></button>
+      <div id="import-view">
+        <canvas id="import-preview"></canvas>
+        <canvas id="import-original"></canvas>
+      </div>
+      <canvas id="import-crop" hidden></canvas>
+      <div class="preview-chips">
+        <button id="import-compare" class="chip small" type="button" data-tr="web_hold_to_compare"></button>
+        <button id="import-head" class="chip small" type="button" data-tr="crop_to_head" hidden></button>
+        <button id="import-crop-reset" class="chip small" type="button" data-tr="reset_crop" hidden></button>
+        <button id="import-crop-toggle" class="chip small" type="button" data-tr="web_crop"></button>
+      </div>
     </div>
     <p id="import-status" class="status"></p>
     <div class="import-controls">
+      <div class="chips">
+        <button class="chip" type="button" data-style="smooth" data-tr="style_smooth"></button>
+        <button class="chip" type="button" data-style="clear" data-tr="style_clear"></button>
+        <button class="chip" type="button" data-style="classic" data-tr="style_classic"></button>
+      </div>
+      <div class="slider-row"><span data-tr="grid_size"></span>
+        <input id="import-grid" type="range" min="16" max="128" step="1" value="48">
+        <input id="import-grid-value" class="number" type="number" inputmode="numeric" min="16" max="128" step="1" value="48"></div>
+      <div class="slider-row"><span data-tr="color_count"></span>
+        <input id="import-colors" type="range" min="4" max="36" step="1" value="16">
+        <input id="import-colors-value" class="number" type="number" inputmode="numeric" min="4" max="36" step="1" value="16"></div>
       <div id="import-recommend" class="recommend" hidden>
         <span></span>
         <button id="import-use-recommended" class="chip small" type="button" data-tr="use_recommended"></button>
       </div>
-      <label class="slider-row"><span data-tr="grid_size"></span>
-        <input id="import-grid" type="range" min="16" max="128" step="4" value="48">
-        <output id="import-grid-value">48</output></label>
-      <label class="slider-row"><span data-tr="color_count"></span>
-        <input id="import-colors" type="range" min="4" max="36" step="1" value="16">
-        <output id="import-colors-value">16</output></label>
+      <div class="slider-row" id="import-strength-row"><span data-tr="smoothness"></span>
+        <input id="import-strength" type="range" min="0" max="100" step="5" value="50">
+        <input id="import-strength-value" class="number" type="number" inputmode="numeric" min="0" max="100" step="5" value="50"></div>
+      <h3 data-tr="web_adjust"></h3>
+      <div class="slider-row"><span data-tr="brightness"></span>
+        <input id="import-brightness" type="range" min="50" max="150" step="5" value="100">
+        <input id="import-brightness-value" class="number" type="number" inputmode="numeric" min="50" max="150" step="5" value="100"></div>
+      <div class="slider-row"><span data-tr="contrast"></span>
+        <input id="import-contrast" type="range" min="50" max="150" step="5" value="100">
+        <input id="import-contrast-value" class="number" type="number" inputmode="numeric" min="50" max="150" step="5" value="100"></div>
+      <div class="slider-row"><span data-tr="saturation"></span>
+        <input id="import-saturation" type="range" min="0" max="200" step="5" value="100">
+        <input id="import-saturation-value" class="number" type="number" inputmode="numeric" min="0" max="200" step="5" value="100"></div>
       <div class="chips">
-        <button class="chip active" type="button" data-style="smooth" data-tr="style_smooth"></button>
-        <button class="chip" type="button" data-style="clear" data-tr="style_clear"></button>
-        <button class="chip" type="button" data-style="classic" data-tr="style_classic"></button>
+        <button id="import-clean" class="chip" type="button" data-tr="clean_stray"></button>
+        <button id="import-ai" class="chip" type="button" data-tr="web_anime_faces"></button>
+        <button id="import-defaults" class="chip" type="button" data-tr="reset_defaults"></button>
       </div>
-      <div class="start-row">
-        <input id="import-name" class="text-input" type="text" maxlength="60" data-tr-placeholder="name">
-        <button id="import-start" class="button primary" type="button" data-tr="start_coloring" disabled></button>
-      </div>
+      <p id="import-ai-status" class="status"></p>
+    </div>
+    <div class="start-row">
+      <input id="import-name" class="text-input" type="text" maxlength="60" data-tr-placeholder="name">
+      <button id="import-start" class="button primary" type="button" data-tr="start_coloring" disabled></button>
     </div>
   </section>
 

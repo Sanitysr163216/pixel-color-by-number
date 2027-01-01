@@ -14,14 +14,15 @@ const MAX_SCALE = 72;
 const HIGHLIGHT = "rgba(77, 133, 242, 0.30)";   // 当前编号的格子
 
 export class Board {
-  // callbacks: {cellsChanged(changed), strokeEnded()}
+  // callbacks: {cellsChanged(changed), strokeEnded(), picked(number)}
   constructor(canvas, callbacks) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
     this.callbacks = callbacks;
     this.game = null;
     this.selected = 1;
-    this.tool = "brush";            // "brush"、"wand" 或 "move"
+    this.tool = "brush";            // "brush"、"wand"、"picker"（吸管）或 "move"
+    this.brush = 1;                 // 笔刷大小：1、3 或 5 格
     this.locked = false;            // 播放完成动画时不能操作
     this.scale = 1;
     this.exactScale = 1;            // 缩放时用的精确值，显示时再对齐到像素
@@ -342,6 +343,8 @@ export class Board {
       this.mode = "pan";
     } else if (this.tool === "wand") {
       this.mode = "wand";
+    } else if (this.tool === "picker") {
+      this.mode = "picker";
     } else {
       this.mode = "paint";
       this.game.beginStroke();
@@ -388,6 +391,9 @@ export class Board {
           this.callbacks.strokeEnded();
         }
       }
+    } else if (this.mode === "picker" && !cancelled) {
+      const cell = this.cellAt(...this.point(event));
+      if (cell) this.callbacks.picked(this.game.answer[cell[0] * this.game.width + cell[1]]);
     }
     this.mode = null;
   }
@@ -401,8 +407,7 @@ export class Board {
     const cells = this.lastCell ? cellsOnLine(...this.lastCell, ...cell) : [cell];
     this.lastCell = cell;
     const changed = [];
-    for (const [row, col] of cells) {
-      const idx = row * this.game.width + col;
+    for (const idx of this.brushCells(cells)) {
       if (this.game.paint(idx, this.selected)) changed.push(idx);
     }
     if (changed.length) {
@@ -410,6 +415,19 @@ export class Board {
       this.refreshCells(changed);
       this.callbacks.cellsChanged(changed);
     }
+  }
+
+  // 把一串格子按笔刷大小扩展成方块（去掉重复的、超出边界的），返回格子编号
+  brushCells(cells) {
+    const { width, height } = this.game;
+    const radius = Math.floor(this.brush / 2);
+    const result = new Set();
+    for (const [row, col] of cells) {
+      for (let r = Math.max(0, row - radius); r <= Math.min(height - 1, row + radius); r++) {
+        for (let c = Math.max(0, col - radius); c <= Math.min(width - 1, col + radius); c++) result.add(r * width + c);
+      }
+    }
+    return result;
   }
 
   finishStroke() {

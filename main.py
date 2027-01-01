@@ -19,6 +19,12 @@ os.environ.setdefault("SDL_VIDEO_MAC_FULLSCREEN_SPACES", "0")
 if sys.stderr is None:
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
+if "--check-recognition" in sys.argv:
+    # 打包后的自检：动漫脸识别的工具和模型都在，能在一幅内置名画里找到脸。不打开窗口，结果用退出码表示
+    from colornumber.core import anime, artworks, converter
+    picture = converter.load_image(artworks.FOLDER / "met-436819.jpg")
+    sys.exit(0 if anime.available() and len(anime.find_faces(picture)) == 1 else 1)
+
 
 def windows_work_area():
     """

@@ -19,7 +19,7 @@ fi
 ARCH="$(uname -m)"            # arm64（Apple 芯片）或 x86_64（Intel）
 export COLOR_NUMBER_VERSION="$VERSION"
 
-rm -rf build "dist/Color Number" "dist/Color Number.app"
+rm -rf build/color_number "dist/Color Number" "dist/Color Number.app"
 pyinstaller --noconfirm --clean packaging/color_number.spec
 
 ZIP="dist/Color-Number-${VERSION}-macOS-${ARCH}.zip"

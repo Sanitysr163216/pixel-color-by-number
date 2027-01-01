@@ -2,13 +2,16 @@
 // （桌面版对应的是 ui/game_screen.py）
 
 import { Board } from "./board.js";
+import { confetti } from "./confetti.js";
+import { exportButtons } from "./exporting.js";
 import { Game } from "./game.js";
 import { tr } from "./i18n.js";
 import * as sound from "./sound.js";
 import { saveProject } from "./store.js";
-import { button, confirmDialog, dialog, el, longPress, toast } from "./ui.js";
+import { button, confirmDialog, dialog, el, longPress } from "./ui.js";
 
 const SAVE_DELAY = 1000;        // 停笔 1 秒后自动保存
+const BRUSH_SIZES = [1, 3, 5];
 
 export class PlayScreen {
   // app: {settings, showHome(), projectName(project)}
@@ -24,6 +27,10 @@ export class PlayScreen {
     this.board = new Board(root.querySelector("#board"), {
       cellsChanged: (changed) => this.cellsChanged(changed),
       strokeEnded: () => this.strokeEnded(),
+      picked: (number) => {           // 吸管：选中这一格的颜色，然后回到画笔
+        this.select(number);
+        this.setTool("brush");
+      },
     });
     this.buildToolbar();
     root.querySelector("#play-back").addEventListener("click", () => this.goBack());
@@ -40,7 +47,7 @@ export class PlayScreen {
     const bar = this.root.querySelector("#tools");
     this.toolButtons = {};
     for (const [tool, iconName, label] of [["brush", "brush", "tool_brush"], ["wand", "wand", "tool_wand"],
-      ["move", "move", "tool_move"]]) {
+      ["picker", "picker", "tool_picker"], ["move", "move", "tool_move"]]) {
       const item = button("", { iconName, kind: "tool", onClick: () => this.setTool(tool), title: tr(label) });
       item.append(el("span", { class: "tool-label", "data-tr": label, text: tr(label) }));
       this.toolButtons[tool] = item;
@@ -53,6 +60,17 @@ export class PlayScreen {
     const fit = button("", { iconName: "fit", kind: "tool", onClick: () => this.board.fit(), title: tr("fit_view") });
     fit.append(el("span", { class: "tool-label", "data-tr": "fit_view", text: tr("fit_view") }));
     bar.append(fit);
+
+    // 笔刷大小：浮在画布左下角，用画笔时才显示
+    this.brushBar = el("div", { class: "brush-sizes" });
+    this.brushButtons = {};
+    for (const size of BRUSH_SIZES) {
+      this.brushButtons[size] = button("", {
+        iconName: `size_${size}`, kind: "icon-only", title: `${size} × ${size}`, onClick: () => this.setBrush(size),
+      });
+      this.brushBar.append(this.brushButtons[size]);
+    }
+    this.root.querySelector(".board-box").append(this.brushBar);
   }
 
   // ---------------------------------------------------------------- 打开和保存
@@ -64,6 +82,7 @@ export class PlayScreen {
     this.root.querySelector("#play-title").textContent = this.app.projectName(project);
     this.board.load(this.game);
     this.setTool("brush");
+    this.setBrush(1);
     this.buildPalette();
     this.select(this.game.nextUnfinishedNumber(this.game.colorCount) || 1);
     this.updateProgress();
@@ -94,6 +113,12 @@ export class PlayScreen {
   setTool(tool) {
     this.board.tool = tool;
     for (const [name, item] of Object.entries(this.toolButtons)) item.classList.toggle("active", name === tool);
+    this.brushBar.hidden = tool !== "brush";
+  }
+
+  setBrush(size) {
+    this.board.brush = size;
+    for (const [value, item] of Object.entries(this.brushButtons)) item.classList.toggle("active", Number(value) === size);
   }
 
   // ---------------------------------------------------------------- 颜色栏
@@ -244,6 +269,7 @@ export class PlayScreen {
     this.saveNow();
     sound.complete();
     this.board.fit();
+    confetti(this.root.querySelector(".board-box"));
     this.board.playReplay(this.game.replayFrames(90), 2800, () => setTimeout(() => this.showCompletion(), 300));
   }
 
@@ -252,45 +278,11 @@ export class PlayScreen {
     dialog({
       title: tr("picture_complete"),
       buttons: [
-        { label: tr("export_png"), kind: "primary", action: () => exportPicture(this.game.picture, this.game.painted, this.app.projectName(this.project)), keepOpen: true },
+        ...exportButtons(this.game.picture, this.game.toJSON(), this.app.projectName(this.project)),
         { label: tr("replay"), action: () => this.board.playReplay(this.game.replayFrames(90), 2800, () => this.showCompletion()) },
         { label: tr("back_to_gallery"), action: () => this.goBack() },
         { label: tr("keep_looking") },
       ],
     });
   }
-}
-
-// 导出 PNG：手机上弹出"分享"（可以存到相册），电脑上直接下载
-export async function exportPicture(picture, painted, name) {
-  const cell = Math.max(1, Math.floor(1024 / Math.max(picture.width, picture.height)));
-  const canvas = document.createElement("canvas");
-  canvas.width = picture.width * cell;
-  canvas.height = picture.height * cell;
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  picture.numbers.forEach((_answer, idx) => {
-    const value = painted[idx];
-    if (!value) return;
-    const [r, g, b] = picture.palette[value - 1];
-    context.fillStyle = `rgb(${r}, ${g}, ${b})`;
-    context.fillRect((idx % picture.width) * cell, Math.floor(idx / picture.width) * cell, cell, cell);
-  });
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-  const fileName = `${name.replace(/[\\/:*?"<>|]+/g, "_") || "picture"}.png`;
-  const file = new File([blob], fileName, { type: "image/png" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: name });
-      return;
-    } catch (error) {
-      if (error.name === "AbortError") return;      // 玩家自己关掉了分享
-    }
-  }
-  const link = el("a", { href: URL.createObjectURL(blob), download: fileName });
-  document.body.append(link);
-  link.click();
-  link.remove();
-  toast(tr("web_saved_to_downloads"));
 }

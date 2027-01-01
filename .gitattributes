@@ -1,0 +1,2 @@
+# 模型是二进制文件：不能让 git 在 Windows 上改换行符
+*.onnx binary

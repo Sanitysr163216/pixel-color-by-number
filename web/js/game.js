@@ -189,7 +189,7 @@ export class Game {
       for (let i = 0; i < stroke.length; i += 3) changes.push(stroke.slice(i, i + 3));
     }
     if (!changes.length) return [this.painted.slice()];
-    const painted = new Array(this.answer.length).fill(0);
+    const painted = new Uint8Array(this.answer.length);     // 比普通数组省很多内存（大图有几十万格）
     const frames = [painted.slice()];
     frameCount = Math.max(2, frameCount);
     let applied = 0;

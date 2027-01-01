@@ -40,6 +40,12 @@ jobs:
         shell: pwsh
         run: packaging/build_windows.ps1
 
+      - name: Check anime face recognition in the built app
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "dist/Color Number/Color Number.exe" -ArgumentList "--check-recognition" -PassThru -Wait
+          if ($app.ExitCode -ne 0) { throw "Recognition does not work in the built app (exit code $($app.ExitCode))" }
+
       - name: Start the built app
         shell: pwsh
         run: |

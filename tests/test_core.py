@@ -471,3 +471,126 @@ def test_builtin_artworks_have_complete_credits():
             assert "The Metropolitan Museum of Art" in entry["credit"]
         with Image.open(artworks.image_path(entry)) as image:
             assert max(image.size) <= 1000
+
+
+def test_web_page_uses_existing_texts_and_icons():
+    """网页里用到的文字键和图标名字都要存在，不然手机上会显示出键的名字。"""
+    import re
+    from colornumber.core.i18n import STRINGS
+    from colornumber.core.icon_art import ICONS
+    web = Path(__file__).parent.parent / "web"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    code = "".join(path.read_text(encoding="utf-8") for path in (web / "js").glob("*.js"))
+    keys = re.findall(r'data-tr(?:-placeholder)?="(\w+)"', html) + re.findall(r'\btr\("(\w+)"', code)
+    keys += re.findall(r'"data-tr": "(\w+)"', code)
+    assert len(keys) > 50
+    assert [key for key in keys if key not in STRINGS] == []
+    icons = re.findall(r'data-icon="(\w+)"', html) + re.findall(r'iconName: "(\w+)"', code)
+    assert [name for name in icons if name not in ICONS] == []
+
+
+def test_anime_faces_add_to_existing_analysis(monkeypatch):
+    from colornumber.core import anime, vision
+
+    # 同一张脸的很多个框只留把握最大的一个，把握太低的不要
+    boxes = np.array([[10, 10, 50, 50], [12, 11, 51, 50], [60, 10, 90, 40], [0, 60, 20, 80]])
+    kept = anime.keep_best(boxes, np.array([0.7, 0.9, 0.6, 0.1]), 0.4)
+    assert kept == [(12, 11, 51, 50), (60, 10, 90, 40)]
+
+    def analysis():
+        return vision.Analysis(np.full((100, 120), 0.2, dtype=np.float32), np.ones((100, 120)), 1)
+
+    def check(apple, apple_boxes, found):
+        monkeypatch.setattr(vision, "_APPLE", apple)
+        monkeypatch.setattr(vision, "_analyze_apple", lambda image: (analysis(), apple_boxes))
+        monkeypatch.setattr(anime, "available", lambda: True)
+        monkeypatch.setattr(anime, "find_faces", found)
+        return vision.analyze(Image.new("RGB", (120, 100)))
+
+    face = anime.AnimeFace((70, 20, 110, 70), [[(75, 35), (87, 35), (87, 47), (75, 47)]])
+    result = check(True, [(5, 20, 45, 70)], lambda image: [face])
+    assert result.faces == 2 and result.subject is not None      # 原来的结果还在
+    assert result.importance[41, 81] > 0.8                       # 眼睛最重要
+    assert 0.4 < result.importance[60, 95] < 0.7                 # 脸中等重要
+    assert abs(result.importance[90, 5] - 0.2) < 0.01            # 其他地方不变
+
+    same = check(True, [(68, 20, 110, 72)], lambda image: [face])
+    assert same.faces == 1 and same.importance.max() < 0.21      # 已经找到的脸以原来的为准
+
+    def broken(image):
+        raise RuntimeError
+    assert check(True, [], broken).faces == 1                    # 动漫识别出错，原来的照用
+
+    windows = check(False, [], lambda image: [face])             # Windows 上没有 Vision
+    assert windows.faces == 1 and windows.subject is None
+    assert windows.boxes == [face.box] and result.boxes == [(5, 20, 45, 70), face.box]
+
+
+def test_head_crop_covers_the_head_and_stays_inside():
+    from colornumber.core import vision
+
+    small, big = (10, 5, 30, 25), (100, 100, 200, 180)
+    crops = vision.head_crops([small, big], 300, 300)
+    assert crops[0] == (55, 24, 245, 208)            # 最大的脸在最前面，上面留得最多
+    assert crops[1][:2] == (1, 0)                    # 不会超出图片
+    assert vision.head_crops([], 300, 300) == []
+
+
+def test_web_recognition_matches_the_desktop_app(monkeypatch):
+    """手机版分几步识别（模型由 JavaScript 运行），结果要和电脑版一次做完的一样。"""
+    import json
+    import sys
+    from colornumber.core import anime, vision
+    monkeypatch.syspath_prepend(str(Path(__file__).parent.parent / "web" / "py"))
+    sys.modules.pop("web_convert", None)
+    import web_convert
+
+    image = Image.effect_noise((200, 160), 60).convert("RGB")
+
+    def fake_model(path, pixels):
+        assert pixels.dtype == np.float32
+        if path == anime.LANDMARK_MODEL:
+            assert pixels.shape == (1, 3, 256, 256)
+            heat = np.zeros((1, 28, 64, 64), dtype=np.float32)
+            heat[0, np.arange(28), 20 + np.arange(28), 30] = 0.9
+            return [heat]
+        outputs = []
+        for step, _start, _unit in anime.FACE_LAYERS:
+            rows, columns = pixels.shape[2] // step + 1, pixels.shape[3] // step + 1
+            outputs += [np.zeros((1, 1, rows, columns), np.float32), np.ones((1, 4, rows, columns), np.float32)]
+        outputs[4][0, 0, 5, 6] = 0.95                                       # 第 3 层的一格里有脸
+        outputs[5][0, 2:] = -1
+        return outputs
+
+    monkeypatch.setattr(anime, "_run", fake_model)
+    faces = anime.find_faces(image)
+    assert [face.box for face in faces] == [(71, 55, 151, 135)]
+
+    web_convert._image = image
+    def send(array):                       # JavaScript 传来的是一串数字和形状
+        return memoryview(array.tobytes()), list(array.shape)
+    assert web_convert.face_input().flags["C_CONTIGUOUS"]         # JavaScript 直接读内存，顺序不能乱
+    count = web_convert.read_boxes([send(array) for array in fake_model(anime.FACE_MODEL, web_convert.face_input())])
+    for index in range(count):
+        web_convert.read_face(index, [send(fake_model(anime.LANDMARK_MODEL, web_convert.landmark_input(index))[0])])
+    assert web_convert.landmark_input(0).flags["C_CONTIGUOUS"]
+    result = json.loads(web_convert.finish())
+    desktop = vision.empty_analysis(image)
+    vision.add_anime_faces(desktop, faces)
+    assert result["faces"] == 1
+    assert np.array_equal(web_convert._analysis.importance, desktop.importance)
+    assert result["heads"] == [list(crop) for crop in vision.head_crops(desktop.boxes, 200, 160)]
+    options = web_convert._options('{"use_ai": true, "grid_size": 20}')
+    assert options["importance"] is web_convert._analysis.importance
+    assert "importance" not in web_convert._options('{"use_ai": false}')
+
+
+def test_anime_models_find_a_face():
+    """用真正的模型在一幅内置名画里找脸（没有装 onnxruntime 时跳过）。"""
+    import pytest
+    pytest.importorskip("onnxruntime")
+    from colornumber.core import anime, artworks
+    faces = anime.find_faces(converter.load_image(artworks.FOLDER / "met-436819.jpg"))
+    assert len(faces) == 1
+    assert anime.overlap(faces[0].box, (199, 39, 263, 104)) > 0.7
+    assert len(faces[0].features) == 6

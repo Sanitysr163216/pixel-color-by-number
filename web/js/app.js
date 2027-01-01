@@ -3,7 +3,10 @@
 import { greyOf } from "./game.js";
 import { getLanguage, loadStrings, setLanguage, tr, translatePage } from "./i18n.js";
 import { ImportScreen } from "./importer.js";
-import { exportPicture, PlayScreen } from "./play.js";
+import { exportButtons } from "./exporting.js";
+import { Music } from "./music.js";
+import { searchArt, TOPICS } from "./online.js";
+import { PlayScreen } from "./play.js";
 import * as sound from "./sound.js";
 import {
   askToKeepData, deleteProject, findBySource, getProject, listProjects, loadSettings, newProject,
@@ -21,6 +24,7 @@ class App {
     this.category = "all";
     this.filter = "all";
     this.artCategory = "all";
+    this.online = { query: null, page: 1, items: [], more: false, status: "" };   // 在线搜索名画
     this.artworks = [];
     this.showHidden = false;
   }
@@ -29,7 +33,12 @@ class App {
     await Promise.all([loadStrings(), loadIcons(), this.loadLibrary(), this.loadArtworks()]);
     setLanguage(this.settings.language);
     sound.setSoundEnabled(this.settings.sound);
-    document.addEventListener("pointerdown", () => sound.unlockAudio(), { capture: true });
+    sound.setSoundVolume(this.settings.soundVolume);
+    // iPhone 只在手指抬起来以后才允许出声，Android 按下去就可以，所以都听
+    for (const name of ["pointerdown", "pointerup", "click"]) {
+      document.addEventListener(name, () => sound.unlockAudio(), { capture: true });
+    }
+    this.music = new Music(this.settings);
 
     this.play = new PlayScreen(document.querySelector("#play"), this);
     this.importer = new ImportScreen(document.querySelector("#import"), this);
@@ -38,6 +47,7 @@ class App {
     this.applyIcons();
     translatePage();
     this.showHome();
+    this.music.load();
     askToKeepData();
     this.registerServiceWorker();
   }
@@ -113,7 +123,8 @@ class App {
       }));
     }
     const artCategories = home.querySelector("#home-art-categories");
-    for (const [name, key] of [["all", "category_all"], ["east", "art_east"], ["west", "art_west"]]) {
+    const artTabs = [["all", "category_all"], ["east", "art_east"], ["west", "art_west"], ["online", "web_search_online"]];
+    for (const [name, key] of artTabs) {
       artCategories.append(el("button", {
         class: "chip", type: "button", "data-art-category": name, "data-tr": key,
         onclick: () => {
@@ -122,6 +133,13 @@ class App {
         },
       }));
     }
+    const search = home.querySelector("#home-search");
+    search.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = search.querySelector("input");
+      input.blur();
+      if (input.value.trim()) this.searchOnline(input.value.trim());
+    });
     const filters = home.querySelector("#home-filters");
     for (const [name, key] of [["all", "filter_all"], ["in_progress", "filter_in_progress"], ["completed", "filter_completed"]]) {
       filters.append(el("button", {
@@ -150,7 +168,12 @@ class App {
     home.querySelector("#home-categories").hidden = this.tab !== "library";
     home.querySelector("#home-filters").hidden = this.tab !== "works";
     home.querySelector("#home-art-categories").hidden = this.tab !== "art";
-    home.querySelector("#home-art-credit").hidden = this.tab !== "art";
+    const online = this.tab === "art" && this.artCategory === "online";
+    home.querySelector("#home-search").hidden = !online;
+    const credit = home.querySelector("#home-art-credit");
+    credit.hidden = this.tab !== "art";
+    credit.dataset.tr = online ? "web_online_credit" : "art_builtin_credit";
+    credit.textContent = tr(credit.dataset.tr);
 
     const projects = await listProjects();
     const grid = home.querySelector("#home-grid");
@@ -171,6 +194,8 @@ class App {
           onMenu: () => this.libraryMenu(picture, key),
         }));
       }
+    } else if (online) {
+      this.fillOnline(grid);
     } else if (this.tab === "art") {
       for (const entry of this.artworks) {
         if (this.artCategory !== "all" && entry.category !== this.artCategory) continue;
@@ -227,16 +252,19 @@ class App {
 
   artCard(entry) {
     const details = [this.artText(entry, "artist"), this.artText(entry, "date")].filter(Boolean).join(", ");
-    const card = el("div", { class: "card", role: "button", tabindex: "0" }, [
-      el("div", { class: "thumbnail-box" }, [
-        el("img", { class: "thumbnail photo", src: `art/thumbs/${entry.file}`, alt: "", loading: "lazy" }),
-      ]),
-      el("div", { class: "card-row" }, [
-        el("div", { class: "card-text" }, [el("strong", { text: this.artText(entry, "title") }), el("small", { text: details })]),
-      ]),
-    ]);
+    const card = this.pictureCard(`art/thumbs/${entry.file}`, this.artText(entry, "title"), details);
     card.addEventListener("click", () => this.artDialog(entry));
     return card;
+  }
+
+  // 一张名画的卡片：图、名字、作者和年代
+  pictureCard(src, title, details) {
+    return el("div", { class: "card", role: "button", tabindex: "0" }, [
+      el("div", { class: "thumbnail-box" }, [el("img", { class: "thumbnail photo", src, alt: "", loading: "lazy" })]),
+      el("div", { class: "card-row" }, [
+        el("div", { class: "card-text" }, [el("strong", { text: title }), el("small", { text: details })]),
+      ]),
+    ]);
   }
 
   // 显示完整的署名（台北故宫的画必须照院方的格式署名），然后做成填色图
@@ -253,19 +281,74 @@ class App {
       title, text: details, content: credit,
       buttons: [
         { label: tr("cancel") },
-        { label: tr("online_use"), kind: "primary", action: () => this.importArtwork(entry, title) },
+        { label: tr("online_use"), kind: "primary", action: () => this.importArtwork(`art/${entry.file}`, title) },
       ],
     });
   }
 
-  async importArtwork(entry, title) {
+  // ---------------------------------------------------------------- 在线搜索名画
+
+  async searchOnline(query, page = 1) {
+    const request = { query, page, items: page > 1 ? this.online.items : [], more: false, status: tr("online_loading") };
+    this.online = request;
+    this.refreshHome();
     try {
-      const response = await fetch(`art/${entry.file}`);
+      const { items, more } = await searchArt(query, page);
+      request.items = [...request.items, ...items];
+      request.more = more;
+      request.status = request.items.length ? "" : tr("online_no_results");
+    } catch {
+      request.status = tr("web_online_error");
+      if (page > 1) {
+        request.page -= 1;              // 加载更多失败：还可以再点一次
+        request.more = request.items.length > 0;
+      }
+    }
+    if (this.online === request && this.tab === "art" && this.artCategory === "online") {
+      const grid = document.querySelector("#home-grid");
+      const scroll = grid.scrollTop;
+      await this.refreshHome();
+      grid.scrollTop = page > 1 ? scroll : 0;
+    }
+  }
+
+  fillOnline(grid) {
+    const { query, page, items, more, status } = this.online;
+    grid.append(el("div", { class: "chips load-more" }, TOPICS.map(([key, words]) => el("button", {
+      class: query === words ? "chip small active" : "chip small", type: "button", text: tr(key),
+      onclick: () => this.searchOnline(words),
+    }))));
+    for (const item of items) {
+      const card = this.pictureCard(item.thumbnail, item.title, item.details);
+      card.addEventListener("click", () => dialog({
+        title: item.title, text: item.details,
+        content: el("div", { class: "credit" }, [
+          el("p", { class: "credit", text: `${item.license} · ${tr("web_online_free")}` }),
+          el("p", { class: "credit" }, [el("a", { href: item.page, target: "_blank", rel: "noopener", text: tr("web_online_source") })]),
+        ]),
+        buttons: [
+          { label: tr("cancel") },
+          { label: tr("online_use"), kind: "primary", action: () => this.importArtwork(item.image, item.title) },
+        ],
+      }));
+      grid.append(card);
+    }
+    if (status) grid.append(el("p", { class: "empty", text: status }));
+    if (more) {
+      const load = button(tr("online_load_more"), { kind: "load-more", onClick: () => this.searchOnline(query, page + 1) });
+      grid.append(load);
+    }
+  }
+
+  async importArtwork(url, title) {
+    try {
+      toast(tr("online_downloading"));
+      const response = await fetch(url);
       if (!response.ok) throw new Error(response.statusText);
       const file = new File([await response.blob()], `${title}.jpg`, { type: "image/jpeg" });
-      this.importer.load(file);
+      this.importer.load(file, title.slice(0, 40).trim());
     } catch {
-      toast(tr("online_error"));
+      toast(tr("web_online_error"));
     }
   }
 
@@ -314,7 +397,7 @@ class App {
     const name = this.projectName(project);
     const buttons = [{ label: tr("continue"), kind: "primary", action: () => this.openProject(project) }];
     if (project.completed) {
-      buttons.push({ label: tr("export_png"), action: () => exportPicture(project.picture, project.progress.painted, name) });
+      buttons.push(...exportButtons(project.picture, project.progress, name).map((item) => ({ ...item, kind: "" })));
     }
     buttons.push(
       { label: tr("rename"), action: () => this.rename(project) },
@@ -370,33 +453,63 @@ class App {
     const page = document.querySelector("#settings");
     page.querySelector("#settings-back").addEventListener("click", () => this.showHome());
     const rows = page.querySelector("#settings-rows");
-    const choice = (titleKey, options, current, onChoose) => {
-      const chips = options.map(([value, labelKey]) => el("button", {
-        class: value === current() ? "chip active" : "chip", type: "button", "data-tr": labelKey,
+    // 一行选项。warn(value) 返回警告文字时，先问玩家要不要继续
+    const choice = (titleKey, options, name, onChange = () => {}, warn = () => null) => {
+      const chips = options.map(([value, label]) => el("button", {
+        class: "chip", type: "button", ...(typeof label === "string" ? { "data-tr": label } : { text: String(label) }),
         onclick: () => {
-          onChoose(value);
-          for (const [index, chip] of chips.entries()) chip.classList.toggle("active", options[index][0] === current());
+          const apply = () => {
+            this.settings[name] = value;
+            this.saveSettings();
+            this.refreshSettings();
+            onChange(value);
+          };
+          const warning = warn(value);
+          if (warning && this.settings[name] !== value) confirmDialog(warning, tr("ok"), apply, { title: tr("warning") });
+          else apply();
         },
       }));
-      rows.append(el("div", { class: "setting" }, [el("h3", { "data-tr": titleKey }), el("div", { class: "chips" }, chips)]));
+      this.settingRows.push(() => chips.forEach((chip, i) => chip.classList.toggle("active", options[i][0] === this.settings[name])));
+      const row = el("div", { class: "setting" }, [el("h3", { "data-tr": titleKey }), el("div", { class: "chips" }, chips)]);
+      rows.append(row);
+      return row;
     };
-    choice("language", [["zh", "web_language_zh"], ["en", "web_language_en"]], () => this.settings.language, (value) => {
-      this.settings.language = value;
-      this.saveSettings();
+    const volume = (row, labelKey, name, onChange) => {
+      const slider = el("input", {
+        class: "volume", type: "range", min: "0", max: "1", step: "0.05", value: String(this.settings[name]),
+      });
+      slider.addEventListener("input", () => {
+        this.settings[name] = Number(slider.value);
+        onChange();
+      });
+      slider.addEventListener("change", () => this.saveSettings());
+      row.append(el("label", { class: "note" }, [el("span", { "data-tr": labelKey }), slider]));
+    };
+
+    this.settingRows = [];
+    choice("language", [["zh", "web_language_zh"], ["en", "web_language_en"]], "language", (value) => {
       setLanguage(value);
       translatePage();
       page.querySelector("#settings-version").textContent = tr("version", { version: VERSION });
+      this.refreshSettings();
       this.refreshHome();
     });
-    choice("wrong_mode", [["block", "wrong_block"], ["allow", "wrong_allow"]], () => this.settings.wrongMode, (value) => {
-      this.settings.wrongMode = value;
-      this.saveSettings();
+    choice("wrong_mode", [["block", "wrong_block"], ["allow", "wrong_allow"]], "wrongMode");
+    choice("grid_limit", [128, 256, 512].map((value) => [value, value]), "gridLimit", undefined, (value) => (value > 128
+      ? tr("grid_warning", { value, cells_wan: (value * value / 10000).toFixed(1), cells_k: Math.round(value * value / 1000) })
+      : null));
+    choice("color_limit", [36, 48, 64].map((value) => [value, value]), "colorLimit", undefined,
+      (value) => (value > 36 ? tr("color_warning") : null));
+    const soundRow = choice("sound", [[true, "on"], [false, "off"]], "sound", (value) => sound.setSoundEnabled(value));
+    volume(soundRow, "sound_volume", "soundVolume", () => {
+      sound.setSoundVolume(this.settings.soundVolume);
+      sound.pop();
     });
-    choice("sound", [[true, "on"], [false, "off"]], () => this.settings.sound, (value) => {
-      this.settings.sound = value;
-      this.saveSettings();
-      sound.setSoundEnabled(value);
-    });
+    const musicRow = choice("music", [[true, "on"], [false, "off"]], "music", () => this.music.update());
+    volume(musicRow, "music_volume", "musicVolume", () => this.music.updateVolume());
+    const sourceRow = choice("music_source", [["all", "source_all"], ["featured", "source_featured"],
+      ["synth", "source_synth"], ["mine", "source_mine"]], "musicSource", () => this.music.update());
+    this.setupMusicList(sourceRow);
     rows.append(el("div", { class: "setting" }, [
       el("h3", { "data-tr": "web_install_title" }),
       el("p", { class: "note", "data-tr": "web_install_ios" }),
@@ -411,7 +524,61 @@ class App {
     page.querySelector("#settings-version").textContent = tr("version", { version: VERSION });
   }
 
+  // 歌单：点一首就放它；自己导入的可以删除
+  setupMusicList(row) {
+    const status = el("span", { class: "note" });
+    const next = button("", { onClick: () => this.music.next() });
+    next.append(el("span", { "data-tr": "next_track" }));
+    const list = el("div", { class: "tracks" });
+    const input = el("input", { type: "file", accept: "audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg", multiple: "", hidden: "" });
+    const count = el("p", { class: "note" });
+    const add = button("", { kind: "primary", onClick: () => input.click() });
+    add.append(el("span", { "data-tr": "import_music" }));
+    input.addEventListener("change", async () => {
+      const files = [...input.files];
+      input.value = "";
+      if (!files.length) return;
+      count.textContent = tr("importing_music");
+      const failed = await this.music.importFiles(files);
+      if (failed.length) dialog({ text: tr("import_music_failed", { files: failed.join("\n") }), buttons: [{ label: tr("ok"), kind: "primary" }] });
+    });
+    row.append(el("div", { class: "track", style: "margin-top: 10px" }, [next]), status, list, count, add, input);
+
+    const refresh = () => {
+      const { music } = this;
+      const playing = music.all.find((track) => track.key === music.current);
+      const mine = music.all.filter((track) => track.source === "mine").length;
+      next.disabled = !this.settings.music;
+      if (!this.settings.music) status.textContent = tr("music_is_off");
+      else if (playing) status.textContent = tr("now_playing", { track: music.title(playing) });
+      else status.textContent = tr(this.settings.musicSource === "mine" && !mine ? "no_my_music" : "nothing_playing");
+      count.textContent = tr("web_my_music_count", { count: mine });
+      list.replaceChildren(...music.tracks().map((track) => {
+        const active = track === playing;
+        const title = track.source === "synth" ? `${music.title(track)} · ${tr("source_synth")}` : music.title(track);
+        const play = button(title, { iconName: active ? "playing" : "play", kind: active ? "playing" : "", onClick: () => {
+          this.settings.music = true;             // 音乐关着的话先打开
+          this.saveSettings();
+          music.playTrack(track.key);
+          this.refreshSettings();
+        } });
+        const remove = track.source === "mine" ? button(tr("delete"), {
+          onClick: () => confirmDialog(tr("confirm_delete_music", { name: track.title }), tr("delete"),
+            () => music.remove(track), { danger: true }),
+        }) : null;
+        return el("div", { class: "track" }, [play, remove]);
+      }));
+    };
+    this.settingRows.push(refresh);
+    this.music.onChange = refresh;
+  }
+
+  refreshSettings() {
+    for (const refresh of this.settingRows) refresh();
+  }
+
   showSettings() {
+    this.refreshSettings();
     this.showScreen("settings");
   }
 }

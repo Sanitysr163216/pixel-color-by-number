@@ -91,6 +91,20 @@ def open_test_photo():
     assert app.screens.current == "import", "import screen did not open"
 
 
+def open_portrait():
+    """导入一幅有脸的内置名画，识别完以后要能"裁到头部"。"""
+    app.open_import(str(ROOT / "colornumber" / "assets" / "artworks" / "met-436819.jpg"))
+
+
+def crop_to_head():
+    importer = screen("import")
+    full = list(importer.ids.crop.crop)
+    print("FACES", importer.analysis and importer.analysis.faces, flush=True)
+    assert not importer.ids.crop_to_head.disabled, "no face found"
+    importer.ids.crop_to_head.dispatch("on_release")
+    assert list(importer.ids.crop.crop) != full, "crop to head did nothing"
+
+
 def check_window_on_screen():
     """Windows：窗口要完整地在屏幕里，画面要铺满整个窗口（屏幕缩放 125%、150% 时也一样）。"""
     from kivy.metrics import Metrics
@@ -139,6 +153,9 @@ STEPS = [
     (0.3, "back home", lambda: screen("game").go_back()),
     (0.5, "import", open_test_photo),
     (3.0, "import shot", lambda: shot("06_import")),
+    (0.3, "portrait", open_portrait),
+    (5.0, "crop to head", crop_to_head),
+    (3.0, "crop shot", lambda: shot("06_import_head")),
     (0.3, "leave import", app.leave_import),
     (0.3, "online", app.show_online),
     (10.0, "online check", check_online),

@@ -5,11 +5,22 @@ const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318
 
 let context = null;
 let enabled = true;
+let volumeScale = 1;
 let popIndex = 0;
 let lastPop = 0;
 
 export function setSoundEnabled(value) {
   enabled = value;
+}
+
+// 音效音量 0–1，默认的 0.8 就是原来的大小
+export function setSoundVolume(value) {
+  volumeScale = value / 0.8;
+}
+
+// 背景音乐也用同一个 AudioContext（还没点过屏幕时是 null）
+export function audioContext() {
+  return context;
 }
 
 // 手机浏览器要求声音必须在用户点了屏幕以后才能开始，所以第一次触摸时再创建
@@ -19,11 +30,11 @@ export function unlockAudio() {
     if (!AudioContext) return;
     context = new AudioContext();
   }
-  if (context.state === "suspended") context.resume();
+  if (context.state !== "running") context.resume().catch(() => {});   // iPhone 接完电话后是 "interrupted"
 }
 
 function tone(frequency, { start = 0, duration = 0.12, volume = 0.18, type = "sine", slide = 0.6 } = {}) {
-  if (!enabled || !context) return;
+  if (!enabled || !context || volumeScale <= 0) return;
   const time = context.currentTime + start;
   const oscillator = context.createOscillator();
   const gain = context.createGain();
@@ -31,7 +42,7 @@ function tone(frequency, { start = 0, duration = 0.12, volume = 0.18, type = "si
   oscillator.frequency.setValueAtTime(frequency * 1.25, time);
   oscillator.frequency.exponentialRampToValueAtTime(frequency * slide + frequency * (1 - slide), time + 0.04);
   gain.gain.setValueAtTime(0.0001, time);
-  gain.gain.exponentialRampToValueAtTime(volume, time + 0.008);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume * volumeScale), time + 0.008);
   gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
   oscillator.connect(gain).connect(context.destination);
   oscillator.start(time);

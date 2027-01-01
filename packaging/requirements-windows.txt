@@ -7,5 +7,6 @@ numpy
 imageio
 imageio-ffmpeg
 certifi
+onnxruntime
 pytest
 pyinstaller

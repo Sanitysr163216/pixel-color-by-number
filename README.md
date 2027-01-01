@@ -17,6 +17,7 @@ The interface is in English by default; Chinese is available under **Settings �
   - Colors are chosen in the perceptual Lab color space, and small but striking colors (eye whites, lips, highlights) get their own palette slots
   - **Recommended color count** for each picture (faithful, yet with colors that are easy to tell apart), plus a warning when colors look alike
   - **AI assist** (macOS): Apple's on-device Vision framework finds faces, facial features and the main subject, keeps more detail in faces and can blur the background
+  - **Anime faces** (macOS 14+ and Windows): two small on-device models find faces and features in anime pictures; **Crop to Head** frames the head in one click
 - **Painting**: a toolbar with icons (tools, brush size, fill, view) and a **Shortcuts** list; click or drag to paint, brush sizes 1×1 / 3×3 / 5×5; zoom with the mouse wheel, trackpad pinch or Cmd+scroll; pan with two fingers on the trackpad. Zoomed out you see a grey outline of the picture; zoom in and it fades to white cells with numbers
 - **Helpers** (unlimited): highlight the current number, magic wand (fills a connected area), bucket (fills every cell of the current number; **hold** it to fill the whole picture), hint (jumps to an unfilled cell), eyedropper (Option-click), unlimited undo and redo that survive restarts (the buttons dim when there is nothing to undo or redo)
 - **Palette**: remaining progress per color, a check mark when a color is done, auto-advance to the next color
@@ -35,10 +36,14 @@ Open **https://sanitysr163216.github.io/pixel-color-by-number/** on your phone a
 - **Android**: in Chrome, open the menu and tap **Install app** (or **Add to Home screen**).
 
 It then opens like an app, works offline and keeps your progress on the phone. It is free and never expires.
-The phone version has the built-in library, painting with touch (one finger paints, two fingers zoom and pan),
-undo/redo, wand, bucket, hints, hiding pictures, and photo import with the same converter as the desktop app
-(the converter, about 17 MB, is downloaded the first time you import a photo). Finished pictures can be saved
-as PNG through the share sheet.
+The phone version has the same features as the desktop app, laid out for touch (one finger paints, two fingers zoom
+and pan): brush sizes, color picker, wand, bucket, hints, undo/redo, hiding pictures, background music (off by
+default; you can import your own), photo import with cropping and adjustments, and export to PNG, GIF and video
+through the share sheet. It uses the same photo converter as the desktop app (about 17 MB, downloaded the first time
+you import a photo). It can also find
+anime faces and crop to the head (about 26 MB, downloaded the first time; pictures never leave the phone).
+Two differences: online art search uses Wikimedia Commons (public-domain and CC0 works only), and recognizing
+real faces and the main subject is only available on the Mac.
 
 ## Download and play
 
@@ -181,7 +186,8 @@ colornumber/
   core/                  game logic in plain Python, no Kivy (reusable for a future iPhone version)
     picture.py           a color-by-number picture (palette + numbered cells)
     converter.py         photo → picture (Lab palette, styles, recommended color count)
-    vision.py            AI assist with Apple Vision (macOS only)
+    vision.py            AI assist: Apple Vision (macOS only) combined with anime faces
+    anime.py             finds faces and features in anime pictures
     game.py              painting, wand, bucket, undo/redo, hints, replay
     storage.py           saving pictures and progress
     settings.py          settings
@@ -196,6 +202,7 @@ colornumber/
     i18n.py              English and Chinese interface text
   assets/music/          featured music (OGG) and credits.json
   assets/artworks/       built-in artworks and credits.json
+  assets/models/         anime face models and their licenses
   ui/                    Kivy interface: screens, zoomable canvas, dialogs, sound, trackpad gestures
 packaging/               build scripts: macOS and Windows apps (PyInstaller), web version
 web/                     phone/web version (PWA): HTML, CSS, JavaScript
@@ -274,3 +281,6 @@ released under CC0 (public domain). They were converted to loudness-matched OGG 
 The code is released under the [MIT License](LICENSE). The featured music in `colornumber/assets/music/`
 is CC0 (public domain); see the credits above. The built-in artworks in `colornumber/assets/artworks/` are CC0
 (The Met) or CC BY 4.0 (National Palace Museum, Taipei); see the built-in art credits above.
+The anime face models in `colornumber/assets/models/` are MIT licensed: face detection by
+[light-anime-face-detector](https://github.com/cheese-roll/light-anime-face-detector), landmarks by
+[anime-face-detector](https://github.com/hysts/anime-face-detector); see `LICENSES.txt` there.

@@ -64,11 +64,11 @@ export function dialog({ title, text, content, buttons = [] }) {
   return { close, box };
 }
 
-export function confirmDialog(text, yesLabel, onYes, { danger = false, title } = {}) {
+export function confirmDialog(text, yesLabel, onYes, { danger = false, title, onNo } = {}) {
   dialog({
     title, text,
     buttons: [
-      { label: tr("cancel") },
+      { label: tr("cancel"), action: onNo },
       { label: yesLabel || tr("ok"), kind: danger ? "danger" : "primary", action: onYes },
     ],
   });
