@@ -78,6 +78,7 @@ export class PlayScreen {
   open(project) {
     this.project = project;
     this.game = new Game(project.picture, project.progress, this.app.settings.wrongMode);
+    this.saved = this.game.painted.slice();      // 存档里的样子，用来判断有没有新填的格子
     this.wasComplete = this.game.isComplete();
     this.root.querySelector("#play-title").textContent = this.app.projectName(project);
     this.board.load(this.game);
@@ -95,11 +96,33 @@ export class PlayScreen {
 
   saveNow() {
     clearTimeout(this.saveTimer);
-    if (!this.project || !this.game) return Promise.resolve();
+    if (!this.project || !this.game || this.replacing) return Promise.resolve();
+    this.saved = this.game.painted.slice();
     this.project.progress = this.game.toJSON();
     this.project.ratio = this.game.progress();
     this.project.completed = this.game.isComplete();
     return saveProject(this.project);
+  }
+
+  // 存档以后有没有新填的格子
+  hasUnsaved() {
+    return Boolean(this.game) && this.game.painted.some((value, i) => value !== this.saved[i]);
+  }
+
+  // 同步时把正开着的图换成另一台设备的进度。write() 负责写进存档，返回有没有写成。
+  // 刚好又填了新的格子、或者正在画，就先不换。换的时候锁住画布，避免这一瞬间填的格子丢掉
+  async replace(id, write, load) {
+    if (this.project?.id !== id || this.game.stroke || this.board.locked || this.hasUnsaved()) return false;
+    this.replacing = true;
+    this.board.locked = true;
+    try {
+      if (!(await write())) return false;
+      this.open(await load(id));
+      return true;
+    } finally {
+      this.board.locked = false;
+      this.replacing = false;
+    }
   }
 
   async goBack() {

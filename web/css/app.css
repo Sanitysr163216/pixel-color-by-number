@@ -369,3 +369,5 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   #play-hint span:last-child { display: none; }
   .play-bar { gap: 4px; }
 }
+
+.sync-buttons { margin-top: 10px; align-items: center; }

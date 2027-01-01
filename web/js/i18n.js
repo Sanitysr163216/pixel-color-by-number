@@ -26,6 +26,11 @@ export function tr(key, values = {}) {
   return text.replace(/\{(\w+)\}/g, (whole, name) => (name in values ? values[name] : whole));
 }
 
+// text 是不是 key 在任何一种语言里的文字（用来认出内置图的默认名字）
+export function isTextOf(key, text) {
+  return Object.values(strings[key] || {}).includes(text);
+}
+
 // 页面里写 data-tr="键" 的元素，换语言时自动换文字
 export function translatePage(root = document) {
   for (const element of root.querySelectorAll("[data-tr]")) {

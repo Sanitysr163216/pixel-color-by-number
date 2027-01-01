@@ -57,6 +57,11 @@ export function saveProject(project) {
   return run("readwrite", (store) => store.put(project));
 }
 
+// 存同步来的作品：保留原来的修改时间
+export function putProject(project) {
+  return run("readwrite", (store) => store.put(project));
+}
+
 export function deleteProject(id) {
   return run("readwrite", (store) => store.delete(id));
 }
@@ -66,10 +71,13 @@ export async function findBySource(source) {
   return projects.find((project) => project.source === source) || null;
 }
 
+export function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
 export function newProject(picture, name, source) {
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   return {
-    id, name, source, picture,
+    id: newId(), name, source, picture,
     created: Date.now(), updated: Date.now(),
     progress: { painted: new Array(picture.numbers.length).fill(0), history: [], redo: [] },
     completed: false, ratio: 0,
@@ -133,5 +141,25 @@ export function saveSettings(settings) {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // 隐私模式下可能存不了：这次照常玩，只是下次打开会恢复默认设置
+  }
+}
+
+// ---------------------------------------------------------------- 同步的记录（GitHub 密钥、上次同步的情况）
+
+const SYNC_KEY = "colornumber-sync";
+
+export function loadSyncState() {
+  try {
+    return JSON.parse(localStorage.getItem(SYNC_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function saveSyncState(state) {
+  try {
+    localStorage.setItem(SYNC_KEY, JSON.stringify(state));
+  } catch {
+    // 存不了的话，下次打开要重新连接
   }
 }

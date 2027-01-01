@@ -1,8 +1,9 @@
 """
-设置页面：语言、填错模式、格子和颜色上限、声音。
+设置页面：语言、填错模式、格子和颜色上限、声音、同步。
 """
 
 import threading
+import webbrowser
 from pathlib import Path
 
 from kivy.app import App
@@ -14,6 +15,7 @@ from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.slider import Slider
+from kivy.uix.textinput import TextInput
 
 from colornumber.core.game import ALLOW_WRONG, BLOCK_WRONG
 from colornumber.core.music import AUDIO_TYPES, PLAYABLE, can_convert
@@ -64,6 +66,12 @@ class SettingsScreen(Screen):
         rows.add_widget(self._choice_row(
             "language", [("zh", "中文"), ("en", "English")], settings.language,
             lambda value, _revert: app.set_language(value)))
+        self._sync_rows = BoxLayout(orientation="vertical", spacing=dp(8), size_hint_y=None)
+        self._sync_rows.bind(minimum_height=self._sync_rows.setter("height"))
+        rows.add_widget(self._sync_rows)
+        self._sync_shown = None
+        app.sync.on_status = self._refresh_sync
+        self._refresh_sync()
         rows.add_widget(self._choice_row(
             "wrong_mode", [(BLOCK_WRONG, tr("wrong_block")), (ALLOW_WRONG, tr("wrong_allow"))],
             settings.wrong_mode, lambda value, _revert: app.update_setting("wrong_mode", value)))
@@ -163,6 +171,57 @@ class SettingsScreen(Screen):
         self._music_status.bind(size=lambda widget, value: setattr(widget, "text_size", value))
         row.add_widget(self._music_status)
         return row
+
+    # ------------------------------------------------------------------
+    # 同步：没连接时显示输入密钥的框，连接后显示状态
+    # ------------------------------------------------------------------
+
+    def _refresh_sync(self):
+        manager = App.get_running_app().sync
+        if self._sync_shown != manager.sync.connected:      # 连接或断开了：换一组按钮
+            self._sync_shown = manager.sync.connected
+            self._build_sync(manager)
+        self._sync_status.text = manager.status() or (
+            "" if manager.sync.connected else tr("sync_about"))
+        self._sync_button.disabled = manager.busy
+
+    def _build_sync(self, manager):
+        self._sync_rows.clear_widgets()
+        row = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        row.add_widget(self._title("sync_title"))
+        if manager.sync.connected:
+            self._sync_button = RoundButton(text=tr("sync_now"), primary=True, size_hint_x=None, width=dp(130))
+            self._sync_button.bind(on_release=lambda _b: manager.start())
+            other = RoundButton(text=tr("sync_disconnect"), size_hint_x=None, width=dp(130))
+            other.bind(on_release=lambda _b: confirm(tr("sync_confirm_disconnect"), manager.disconnect,
+                                                     tr("sync_disconnect")))
+            name = Label(text=tr("sync_account", login=manager.sync.login), color=TEXT, font_size="14sp",
+                         halign="left", valign="middle")
+            name.bind(size=lambda widget, value: setattr(widget, "text_size", value))
+            for widget in (self._sync_button, other, name):
+                row.add_widget(widget)
+        else:
+            field = TextInput(hint_text=tr("sync_token"), password=True, multiline=False, font_size="15sp",
+                              padding=(dp(10), dp(10)), size_hint_x=None, width=dp(300))
+            self._sync_button = RoundButton(text=tr("sync_connect"), primary=True, size_hint_x=None, width=dp(110))
+
+            def connect(_widget):
+                if field.text.strip():
+                    manager.connect(field.text)
+
+            field.bind(on_text_validate=connect)
+            self._sync_button.bind(on_release=connect)
+            guide = RoundButton(text=tr("sync_guide"), size_hint_x=None, width=dp(150))
+            guide.bind(on_release=lambda _b: webbrowser.open(tr("sync_guide_url")))
+            for widget in (field, self._sync_button, guide, Label()):
+                row.add_widget(widget)
+        self._sync_rows.add_widget(row)
+        line = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        line.add_widget(Label(size_hint_x=None, width=dp(220)))
+        self._sync_status = Label(color=TEXT_LIGHT, font_size="14sp", halign="left", valign="top")
+        self._sync_status.bind(size=lambda widget, value: setattr(widget, "text_size", value))
+        line.add_widget(self._sync_status)
+        self._sync_rows.add_widget(line)
 
     # ------------------------------------------------------------------
     # 歌单：当前曲库里的所有曲子，点一首就播放它

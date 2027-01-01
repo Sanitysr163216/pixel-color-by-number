@@ -326,6 +326,11 @@ class GameScreen(Screen):
         if self.meta is not None and self.game is not None:
             self.app.store.save(self.meta, self.game)
 
+    def can_replace(self, painted):
+        """同步时能不能换成另一台设备的进度：存档以后没有再填过，也没有正在画。"""
+        return (self.game.painted == painted and self.game._stroke is None
+                and not self.canvas_widget.locked)
+
     def go_back(self):
         if self.canvas_widget.locked:
             return                      # 回放或一键填完的动画还在进行，等它结束

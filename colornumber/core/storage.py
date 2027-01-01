@@ -12,6 +12,7 @@
 
 import json
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -42,6 +43,7 @@ class ProjectStore:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()       # 同步在后台线程里也会读写存档，一次只让一边动
 
     def _folder(self, project_id):
         return self.root / project_id
@@ -65,9 +67,13 @@ class ProjectStore:
     def save(self, meta, game):
         """保存进度、更新 meta 和缩略图。作品已经被删除时什么都不做。"""
         folder = self._folder(meta["id"])
-        if not folder.exists():
-            return
-        meta["updated"] = time.time()
+        with self.lock:
+            if not folder.exists():
+                return
+            meta["updated"] = time.time()
+            self._write_progress(folder, meta, game)
+
+    def _write_progress(self, folder, meta, game):
         meta["completed"] = game.is_complete()
         meta["progress"] = game.progress()
         _write_json(folder / "progress.json", game.to_dict())
@@ -105,9 +111,10 @@ class ProjectStore:
     def load(self, project_id, wrong_mode):
         """读取作品，返回 (meta, game)。"""
         folder = self._folder(project_id)
-        meta = _read_json(folder / "meta.json")
-        picture = Picture.from_dict(_read_json(folder / "picture.json"))
-        game = Game.from_dict(picture, _read_json(folder / "progress.json"), wrong_mode)
+        with self.lock:
+            meta = _read_json(folder / "meta.json")
+            picture = Picture.from_dict(_read_json(folder / "picture.json"))
+            game = Game.from_dict(picture, _read_json(folder / "progress.json"), wrong_mode)
         return meta, game
 
     def restart(self, project_id, wrong_mode):
@@ -118,9 +125,53 @@ class ProjectStore:
 
     def rename(self, project_id, name):
         folder = self._folder(project_id)
-        meta = _read_json(folder / "meta.json")
-        meta["name"] = name
-        _write_json(folder / "meta.json", meta)
+        with self.lock:
+            meta = _read_json(folder / "meta.json")
+            meta["name"] = name
+            meta["updated"] = time.time()       # 同步靠修改时间发现改动
+            _write_json(folder / "meta.json", meta)
 
     def delete(self, project_id):
-        shutil.rmtree(self._folder(project_id), ignore_errors=True)
+        with self.lock:
+            shutil.rmtree(self._folder(project_id), ignore_errors=True)
+
+    # ------------------------------------------------------------------
+    # 同步用（见 sync.py）。同步的文件里时间用毫秒，和手机版一样
+    # ------------------------------------------------------------------
+
+    def exists(self, project_id):
+        return (self._folder(project_id) / "meta.json").exists()
+
+    def updated(self, project_id):
+        """作品的修改时间；作品不存在时返回 None。"""
+        try:
+            return _read_json(self._folder(project_id) / "meta.json")["updated"]
+        except (OSError, ValueError):
+            return None
+
+    def export_work(self, project_id):
+        """把一个作品的所有内容放进一个字典。seen 是读取时的修改时间。"""
+        folder = self._folder(project_id)
+        with self.lock:
+            meta = _read_json(folder / "meta.json")
+            picture = _read_json(folder / "picture.json")
+            progress = _read_json(folder / "progress.json")
+        picture["height"] = len(picture["numbers"]) // picture["width"]
+        return {"format": 1, "id": project_id, "name": meta["name"], "source": meta["source"],
+                "created": meta["created"] * 1000, "updated": meta["updated"] * 1000,
+                "picture": picture,
+                "progress": {name: progress.get(name) or [] for name in ("painted", "history", "redo")},
+                "seen": meta["updated"]}
+
+    def import_work(self, project_id, work):
+        """用同步来的内容新建或替换一个作品，返回它的修改时间。"""
+        folder = self._folder(project_id)
+        picture = Picture.from_dict(work["picture"])
+        game = Game.from_dict(picture, work["progress"])
+        meta = {"id": project_id, "name": work["name"], "source": work["source"],
+                "created": work["created"] / 1000, "updated": work["updated"] / 1000}
+        with self.lock:
+            folder.mkdir(exist_ok=True)
+            _write_json(folder / "picture.json", picture.to_dict())
+            self._write_progress(folder, meta, game)
+        return meta["updated"]

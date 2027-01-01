@@ -12,12 +12,14 @@
 
 import json
 import os
+import shutil
 import sys
 import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "smoke-output").resolve()
 DATA = OUT / "data"
@@ -32,8 +34,11 @@ from kivy.tests.common import UnitTestTouch  # noqa: E402
 from kivy.uix.modalview import ModalView  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from colornumber.core.storage import ProjectStore  # noqa: E402
+from colornumber.core.sync import Sync  # noqa: E402
 from colornumber.ui import window_fix  # noqa: E402
 from colornumber.ui.app import ColorNumberApp  # noqa: E402
+from fake_github import TOKEN, FakeGitHub  # noqa: E402
 
 
 class SmokeApp(ColorNumberApp):
@@ -132,6 +137,42 @@ def check_window_on_screen():
         f"drawing size {Window.size} does not match the window {client.right}x{client.bottom}"
 
 
+# ---- 同步：用假的 GitHub，另一台"设备"是同一个程序里的第二份存档
+
+github = FakeGitHub().start()
+other = {}
+
+
+def connect_sync():
+    app.sync.sync.api = github.url
+    app.sync.connect(TOKEN)
+
+
+def paint_on_other_device():
+    """另一台设备拿到小猫，再多填几格；这边要在填色页面开着的时候换成新的进度。"""
+    assert not app.sync.error and app.sync.sync.connected, f"sync failed: {app.sync.error}"
+    shutil.rmtree(OUT / "other", ignore_errors=True)
+    store = ProjectStore(OUT / "other" / "projects")
+    sync = other["sync"] = Sync(store, OUT / "other" / "sync.json", github.url)
+    sync.connect(TOKEN)
+    sync.run()
+    meta, game = store.load(store.find_by_source("library:cat")["id"], "block")
+    before = sum(1 for value in game.painted if value)
+    assert before > 0, "the painted cells did not arrive"
+    game.painted = list(game.answer)
+    store.save(meta, game)
+    sync.run()
+    app.open_library("cat")
+    app.sync.start()
+
+
+def check_open_picture_updated():
+    game = screen("game").game
+    print("SYNC open picture complete:", game.is_complete(), flush=True)
+    assert game.is_complete(), "the open picture did not get the new progress"
+    screen("game").go_back()
+
+
 def check_online():
     online = screen("online")
     print("ONLINE", repr(online.status), len(online.ids.grid.children), flush=True)
@@ -162,6 +203,12 @@ STEPS = [
     (0.2, "online shot", lambda: shot("07_online")),
     (0.3, "settings", app.show_settings),
     (0.5, "settings shot", lambda: shot("08_settings")),
+    (0.4, "sync off shot", lambda: shot("08_sync_off")),
+    (0.1, "connect sync", connect_sync),
+    (2.5, "sync on shot", lambda: shot("08_sync_on")),
+    (0.1, "other device", paint_on_other_device),
+    (2.5, "synced", check_open_picture_updated),
+    (0.3, "settings again", app.show_settings),
     (0.3, "chinese", lambda: app.set_language("zh")),
     (0.6, "settings zh", lambda: shot("09_settings_zh")),
     (0.3, "english", lambda: app.set_language("en")),

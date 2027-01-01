@@ -45,6 +45,9 @@ anime faces and crop to the head (about 26 MB, downloaded the first time; pictur
 Two differences: online art search uses Wikimedia Commons (public-domain and CC0 works only), and recognizing
 real faces and the main subject is only available on the Mac.
 
+To continue the same works on your phone and computer, set up [sync with GitHub](docs/SYNC.md). Your works are stored
+in your own private repository.
+
 ## Download and play
 
 The easiest way on a computer: download the ready-made app, no Python needed.
@@ -190,6 +193,7 @@ colornumber/
     anime.py             finds faces and features in anime pictures
     game.py              painting, wand, bucket, undo/redo, hints, replay
     storage.py           saving pictures and progress
+    sync.py              sync between devices through a private GitHub repository
     settings.py          settings
     library.py           built-in pictures and categories
     library_more.py      more built-in pictures, drawn with simple shapes

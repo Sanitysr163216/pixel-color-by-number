@@ -363,7 +363,9 @@ class HomeScreen(Screen):
         def save():
             name = field.text.strip()
             if name:
-                App.get_running_app().store.rename(meta["id"], name)
+                app = App.get_running_app()
+                app.store.rename(meta["id"], name)
+                app.sync.request()
                 self.refresh()
 
         field.bind(on_text_validate=lambda _f: (dialog.dismiss(), save()))
@@ -375,10 +377,13 @@ class HomeScreen(Screen):
     def _restart(self, meta):
         app = App.get_running_app()
         app.store.restart(meta["id"], app.settings.wrong_mode)
+        app.sync.request()
         self.refresh()
 
     def _delete(self, meta):
         app = App.get_running_app()
         app.store.delete(meta["id"])
+        app.sync.sync.mark_deleted(meta["id"])
+        app.sync.request()
         app.set_hidden(f"project:{meta['id']}", False)   # 删掉的作品也不用再记着隐藏了
         self.refresh()

@@ -1,7 +1,7 @@
 // 网页版的入口：读取数据、切换页面、首页（图库、我的作品、名画）、设置。
 
 import { greyOf } from "./game.js";
-import { getLanguage, loadStrings, setLanguage, tr, translatePage } from "./i18n.js";
+import { getLanguage, isTextOf, loadStrings, setLanguage, tr, translatePage } from "./i18n.js";
 import { ImportScreen } from "./importer.js";
 import { exportButtons } from "./exporting.js";
 import { Music } from "./music.js";
@@ -10,10 +10,12 @@ import { PlayScreen } from "./play.js";
 import * as sound from "./sound.js";
 import {
   askToKeepData, deleteProject, findBySource, getProject, listProjects, loadSettings, newProject,
-  saveProject, saveSettings,
+  loadSyncState, putProject, saveProject, saveSettings, saveSyncState, newId,
 } from "./store.js";
+import { Sync } from "./sync.js";
 import { button, confirmDialog, dialog, drawThumbnail, el, icon, loadIcons, toast } from "./ui.js";
 
+const SYNC_INTERVAL = 60000;          // 每隔多久自动同步一次（毫秒）
 const VERSION = "__VERSION__";        // build_web.py 会换成真正的版本号
 
 class App {
@@ -42,6 +44,8 @@ class App {
 
     this.play = new PlayScreen(document.querySelector("#play"), this);
     this.importer = new ImportScreen(document.querySelector("#import"), this);
+    this.sync = new Sync({ list: listProjects, get: getProject, put: putProject, remove: deleteProject, newId },
+      { load: loadSyncState, save: saveSyncState });
     this.setupHome();
     this.setupSettings();
     this.applyIcons();
@@ -50,6 +54,7 @@ class App {
     this.music.load();
     askToKeepData();
     this.registerServiceWorker();
+    this.setupSync();
   }
 
   async loadLibrary() {
@@ -90,7 +95,7 @@ class App {
     // 内置图的作品如果还是默认名字，就按当前语言显示（和桌面版一样）
     if (project.source.startsWith("library:")) {
       const key = `library_${project.source.slice(8)}`;
-      if (project.name === tr(key) || project.defaultName) return tr(key);
+      if (isTextOf(key, project.name) || project.defaultName) return tr(key);
     }
     return project.name;
   }
@@ -155,6 +160,7 @@ class App {
   showHome() {
     this.showScreen("home");
     this.refreshHome();
+    this.syncNow();
   }
 
   async refreshHome() {
@@ -427,6 +433,7 @@ class App {
             project.defaultName = false;
             await saveProject(project);
             this.refreshHome();
+            this.syncNow();
           },
         },
       ],
@@ -440,10 +447,13 @@ class App {
     project.ratio = 0;
     await saveProject(project);
     this.refreshHome();
+    this.syncNow();
   }
 
   async remove(project) {
     await deleteProject(project.id);
+    this.sync.markDeleted(project.id);
+    this.syncNow();
     this.setHidden(`project:${project.id}`, false);
   }
 
@@ -494,6 +504,7 @@ class App {
       this.refreshSettings();
       this.refreshHome();
     });
+    this.setupSyncSettings(rows);
     choice("wrong_mode", [["block", "wrong_block"], ["allow", "wrong_allow"]], "wrongMode");
     choice("grid_limit", [128, 256, 512].map((value) => [value, value]), "gridLimit", undefined, (value) => (value > 128
       ? tr("grid_warning", { value, cells_wan: (value * value / 10000).toFixed(1), cells_k: Math.round(value * value / 1000) })
@@ -522,6 +533,96 @@ class App {
       rows.append(install);
     });
     page.querySelector("#settings-version").textContent = tr("version", { version: VERSION });
+  }
+
+  // ---------------------------------------------------------------- 同步（见 sync.js）
+
+  // 自动同步的时机：打开游戏、回到首页、删除或改名之后、从别的 App 切回来、恢复网络、每隔一分钟
+  setupSync() {
+    document.addEventListener("visibilitychange", () => this.syncNow());       // 切走时也试着传一次
+    window.addEventListener("online", () => this.syncNow());
+    setInterval(() => !document.hidden && this.syncNow(), SYNC_INTERVAL);
+  }
+
+  // 同步一次；action 是同步之前要先做的事（第一次连接）
+  async syncNow(action = null) {
+    if (!this.sync || (!action && !this.sync.connected)) return;
+    if (this.syncBusy) {                      // 正在同步：做完以后再来一次
+      this.syncAgain = true;
+      return;
+    }
+    this.syncBusy = true;
+    this.syncError = "";
+    this.refreshSync();
+    try {
+      if (action) await action();
+      if (this.play.hasUnsaved()) await this.play.saveNow();
+      const result = await this.sync.run({
+        isOpen: (id) => this.play.project?.id === id,
+        replaceOpen: (id, write) => this.play.replace(id, write, getProject),
+        copyName: (name) => tr("sync_copy_name", { name }),
+      });
+      this.syncFailed = result.failed;
+      if (result.changed && !document.querySelector("#home").hidden) await this.refreshHome();
+    } catch (error) {
+      if (!error.code) console.error(error);
+      this.syncError = typeof error.code === "string" ? error.code : "server";
+    }
+    this.syncBusy = false;
+    this.refreshSync();
+    if (this.syncAgain) {
+      this.syncAgain = false;
+      setTimeout(() => this.syncNow(), 1000);
+    }
+  }
+
+  setupSyncSettings(rows) {
+    const status = el("p", { class: "note" });
+    const account = el("p", { class: "note" });
+    const input = el("input", {
+      class: "text-input", type: "password", autocomplete: "off", autocapitalize: "off", "data-tr-placeholder": "sync_token",
+    });
+    const named = (key, kind, onClick) => {
+      const item = button("", { kind, onClick });
+      item.append(el("span", { "data-tr": key }));
+      return item;
+    };
+    const connect = named("sync_connect", "primary", () => {
+      const token = input.value;
+      if (!token.trim()) return;
+      this.syncNow(async () => {
+        await this.sync.connect(token);
+        input.value = "";
+      });
+    });
+    const now = named("sync_now", "primary", () => this.syncNow());
+    const leave = named("sync_disconnect", "", () => confirmDialog(tr("sync_confirm_disconnect"), tr("sync_disconnect"), () => {
+      this.sync.disconnect();
+      this.syncError = "";
+      this.refreshSync();
+    }));
+    const guide = el("a", { class: "note", target: "_blank", rel: "noopener", "data-tr": "sync_guide" });
+    const off = el("div", {}, [input, el("div", { class: "chips sync-buttons" }, [connect, guide])]);
+    const on = el("div", {}, [account, el("div", { class: "chips sync-buttons" }, [now, leave])]);
+    rows.append(el("div", { class: "setting" }, [el("h3", { "data-tr": "sync_title" }), off, on, status]));
+
+    this.refreshSync = () => {
+      const { connected } = this.sync;
+      const { login, last } = this.sync.state;
+      off.hidden = connected;
+      on.hidden = !connected;
+      connect.disabled = now.disabled = Boolean(this.syncBusy);
+      guide.href = tr("sync_guide_url");
+      account.textContent = tr("sync_account", { login });
+      if (this.syncBusy) status.textContent = tr("sync_running");
+      else if (this.syncError) status.textContent = tr(`sync_error_${this.syncError}`);
+      else if (!connected) status.textContent = tr("sync_about");
+      else if (last) {
+        const time = new Date(last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+        status.textContent = tr("sync_done", { time }) + (this.syncFailed ? ` ${tr("sync_failed_some", { count: this.syncFailed })}` : "");
+      } else status.textContent = "";
+    };
+    this.settingRows.push(this.refreshSync);
   }
 
   // 歌单：点一首就放它；自己导入的可以删除

@@ -22,6 +22,7 @@ from colornumber.core.storage import ProjectStore
 from colornumber.ui import window_fix
 from colornumber.ui.common import BACKGROUND, register_chinese_font
 from colornumber.ui.sound import SoundManager
+from colornumber.ui.syncing import INTERVAL, SyncManager
 
 
 class ColorNumberApp(App):
@@ -50,6 +51,7 @@ class ColorNumberApp(App):
         self.settings_grid_limit = self.settings.grid_limit
         self.settings_color_limit = self.settings.color_limit
         self.store = ProjectStore(data / "projects")
+        self.sync = SyncManager(self, data / "sync.json")
         self.sounds = SoundManager(self.settings)
         self.music_library = MusicLibrary(data / "music")
         for track in featured_tracks():
@@ -98,6 +100,7 @@ class ColorNumberApp(App):
         self.screens.current = "home"
         if works:
             self.screens.get_screen("home").show_works()
+        self.sync.request()
 
     def show_online(self):
         self.screens.current = "online"
@@ -109,6 +112,27 @@ class ColorNumberApp(App):
         meta, game = self.store.load(project_id, self.settings.wrong_mode)
         self.screens.get_screen("game").open_project(meta, game)
         self.screens.current = "game"
+
+    @property
+    def open_project_id(self):
+        """正在填色页面里开着的作品的编号，没有就是 None。"""
+        meta = self.screens.get_screen("game").meta
+        return meta["id"] if meta else None
+
+    def replace_open_project(self, item):
+        """
+        另一台设备接着填了这里正开着的图：换成新的进度，继续显示在眼前。
+        如果玩家刚好又动了笔，就先不换，下次同步时再处理。返回有没有换。
+        """
+        game_screen = self.screens.get_screen("game")
+        if self.open_project_id == item["id"]:
+            if not game_screen.can_replace(item["painted"]):
+                return False
+            if not self.sync.sync.finish(item):
+                return False
+            game_screen.open_project(*self.store.load(item["id"], self.settings.wrong_mode))
+            return True
+        return self.sync.sync.finish(item)
 
     def open_library(self, key):
         """打开内置图：已经开始填过就接着填，否则新建一个作品。"""
@@ -216,10 +240,14 @@ class ColorNumberApp(App):
             return None
 
         mac_gestures.install(gesture_target)
+        self.sync.request()
+        Clock.schedule_interval(self.sync.request, INTERVAL)
+        Window.bind(focus=lambda _window, focused: focused and self.sync.request())
 
     def on_stop(self):
         if self.screens.current == "game":
             self.screens.get_screen("game").save()
+        self.sync.finish_before_quit()
 
     def on_pause(self):
         if self.screens.current == "game":
